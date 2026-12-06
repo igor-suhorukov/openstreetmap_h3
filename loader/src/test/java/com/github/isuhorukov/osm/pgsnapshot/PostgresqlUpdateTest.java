@@ -8,10 +8,7 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.slf4j.LoggerFactory;
-import org.testcontainers.DockerClientFactory;
 import org.testcontainers.containers.GenericContainer;
-import org.testcontainers.containers.wait.strategy.Wait;
-import org.testcontainers.utility.DockerImageName;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -24,7 +21,6 @@ import java.sql.DriverManager;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
-import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
@@ -36,7 +32,6 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 class PostgresqlUpdateTest {
 
     private static final Path OSMIUM = Paths.get("/usr/bin/osmium");
-    private static final String POSTGIS_IMAGE = "postgis/postgis:19rc1-master";
     private static final String PASSWORD = "osmworld";
     private static final long UPDATE_LOCK_KEY = 0x6f736d5f75706474L;
     private static final String REPLICATION_URL = "https://download.example.org/sample-updates";
@@ -63,13 +58,7 @@ class PostgresqlUpdateTest {
     @BeforeAll
     static void startPostgis() {
         assumeTrue(Files.isExecutable(OSMIUM), OSMIUM + " is required");
-        assumeTrue(DockerClientFactory.instance().isDockerAvailable(), "Docker is required");
-        postgis = new GenericContainer<>(DockerImageName.parse(POSTGIS_IMAGE))
-                .withEnv("POSTGRES_PASSWORD", PASSWORD)
-                .withExposedPorts(5432)
-                .waitingFor(Wait.forLogMessage(".*database system is ready to accept connections.*\\s", 2)
-                        .withStartupTimeout(Duration.ofMinutes(2)));
-        postgis.start();
+        postgis = PostgisTestContainer.start(PASSWORD);
     }
 
     @AfterAll

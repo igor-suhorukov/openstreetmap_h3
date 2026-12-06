@@ -5,10 +5,7 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
-import org.testcontainers.DockerClientFactory;
 import org.testcontainers.containers.GenericContainer;
-import org.testcontainers.containers.wait.strategy.Wait;
-import org.testcontainers.utility.DockerImageName;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -32,7 +29,6 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 class PostgresqlJdbcLoadTest {
 
     private static final Path OSMIUM = Paths.get("/usr/bin/osmium");
-    private static final String POSTGIS_IMAGE = "postgis/postgis:19rc1-master";
     private static final String PASSWORD = "osmworld";
     private static final List<String> CONTENT_QUERIES = List.of(
             "SELECT count(*) || ' ' || md5(string_agg(t::text, E'\\n' ORDER BY t.id)) FROM "
@@ -67,13 +63,7 @@ class PostgresqlJdbcLoadTest {
     @BeforeAll
     static void startPostgis() {
         assumeTrue(Files.isExecutable(OSMIUM), OSMIUM + " is required");
-        assumeTrue(DockerClientFactory.instance().isDockerAvailable(), "Docker is required");
-        postgis = new GenericContainer<>(DockerImageName.parse(POSTGIS_IMAGE))
-                .withEnv("POSTGRES_PASSWORD", PASSWORD)
-                .withExposedPorts(5432)
-                .waitingFor(Wait.forLogMessage(".*database system is ready to accept connections.*\\s", 2)
-                        .withStartupTimeout(Duration.ofMinutes(2)));
-        postgis.start();
+        postgis = PostgisTestContainer.start(PASSWORD);
     }
 
     @AfterAll

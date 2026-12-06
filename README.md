@@ -8,14 +8,17 @@ More details in [blog posts](https://habr.com/en/post/717408)...
 ![image](https://user-images.githubusercontent.com/10332206/219882376-6cfa3de7-697e-4e22-8d83-6dd0495d79db.png)
 
 ## Build and run in Docker
+
+The project database image uses PostgreSQL 19.0 and PostGIS 3.7.0 with H3. On first startup it imports the generated files when their directory is mounted at `/input`. For a JDBC load, start the image without that mount.
+
 ``` bash
-git clone https://github.com/igor-suhorukov/openstreetmap_h3.git
+git clone --branch refactoring https://github.com/igor-suhorukov/openstreetmap_h3.git
 cd openstreetmap_h3 && docker build -t openstreetmap_h3 .
-cd postgis_docker-master && docker build -t postgres19_postgis .
+docker build -t postgres19_postgis:19-3.7 postgis_docker-master
 
 wget https://download.geofabrik.de/europe/cyprus-latest.osm.pbf
 docker run -it --rm -w $(pwd) -v $(pwd):/$(pwd) openstreetmap_h3:latest -source_pbf $(pwd)/cyprus-latest.osm.pbf -result_in_tsv true
-docker run --name postgis19-cyprus --memory=12g --memory-swap=12g --memory-swappiness 0 --shm-size=1g -v $(pwd)/database:/var/lib/postgresql -v $(pwd)/cyprus-latest_loc_ways:/input -e POSTGRES_PASSWORD=osmworld -d -p 5432:5432 postgres19_postgis:latest -c checkpoint_timeout='15 min' -c checkpoint_completion_target=0.9 -c shared_buffers='4096 MB' -c wal_buffers=-1 -c bgwriter_delay=200ms -c bgwriter_lru_maxpages=100 -c bgwriter_lru_multiplier=2.0 -c bgwriter_flush_after=0 -c max_wal_size='32768 MB' -c min_wal_size='16384 MB'
+docker run --name postgis19-cyprus --memory=12g --memory-swap=12g --memory-swappiness 0 --shm-size=1g -v $(pwd)/database:/var/lib/postgresql -v $(pwd)/cyprus-latest_loc_ways:/input -e POSTGRES_PASSWORD=osmworld -d -p 5432:5432 postgres19_postgis:19-3.7 -c checkpoint_timeout='15 min' -c checkpoint_completion_target=0.9 -c shared_buffers='4096 MB' -c wal_buffers=-1 -c bgwriter_delay=200ms -c bgwriter_lru_maxpages=100 -c bgwriter_lru_multiplier=2.0 -c bgwriter_flush_after=0 -c max_wal_size='32768 MB' -c min_wal_size='16384 MB'
 ```
 
 ## Build and run in JVM:
@@ -785,7 +788,7 @@ osmworld=# select h3_3, count(*) from ways group by 1 order by 2 desc limit 20;
 With `-pg_jdbc_url` the loader streams rows into PostgreSQL with `COPY ... FROM STDIN` and writes no TSV files, import
 scripts or multipolygon dumps: osmium sends the enriched blocks and the multipolygons through pipes, and gets its export
 settings from standard input. The database must exist, and the user must be able to create the `postgis`, `hstore` and
-`h3` extensions, as in the `postgis/postgis` image. The loader runs the same SQL resources as the `postgis_docker-master`
+`h3` extensions. The project image includes all three. The loader runs the same SQL resources as the `postgis_docker-master`
 image except the part of `database_init.sql` before `\c osmworld` (`ALTER SYSTEM` settings and `CREATE DATABASE`): tune
 the server with `-c` options instead. `-pg_script_count` sets the number of COPY connections for nodes and ways
 partitions, relations and ways crossing H3 cells get one more connection each, multipolygons one more. `-arrow_format`
@@ -797,7 +800,8 @@ resolution 2. Each partition is created and loaded in one transaction of its con
 WAL skip with `wal_level=minimal` work as in the file mode. The schema is committed before the data: a failed run rolls
 back the loaded partitions and relations but leaves the empty schema, so recreate the database before the next run.
 ``` bash
-docker run --name postgis19-cyprus --shm-size=1g -e POSTGRES_PASSWORD=osmworld -d -p 5432:5432 postgis/postgis:19rc1-master -c shared_buffers='4096 MB' -c max_wal_size='32768 MB' -c min_wal_size='16384 MB'
+docker build -t postgres19_postgis:19-3.7 postgis_docker-master
+docker run --name postgis19-cyprus --shm-size=1g -e POSTGRES_PASSWORD=osmworld -d -p 5432:5432 postgres19_postgis:19-3.7 -c shared_buffers='4096 MB' -c max_wal_size='32768 MB' -c min_wal_size='16384 MB'
 docker exec postgis19-cyprus createdb -U postgres osmworld
 PGPASSWORD=osmworld java -jar loader/target/osm-to-pgsnapshot-schema-ng-1.0-SNAPSHOT.jar -source_pbf cyprus-latest.osm.pbf -pg_jdbc_url "jdbc:postgresql://localhost:5432/osmworld?user=postgres" -worker_threads 16 -pg_script_count 8
 ```
