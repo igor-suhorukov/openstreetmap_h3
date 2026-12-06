@@ -188,6 +188,21 @@ class OsmPbfTransformationParseTest {
     }
 
     @Test
+    void tableAccessMethod_validatesNamesAndOptionCombinations() {
+        assertNull(OsmPbfTransformation.optionsError(parse("-pg_table_am", "vexec_parquet", "-updatable")));
+        assertTrue(parse("-pg_table_am", "heap").getTableAccessMethod().copyFreeze());
+        assertEquals("", parse("-pg_table_am", "custom").getTableAccessMethod().extensionSql());
+        assertNotNull(OsmPbfTransformation.optionsError(parse("-pg_table_am_extension", "provider")));
+        assertNotNull(OsmPbfTransformation.optionsError(parse("-columnar_storage", "-pg_table_am", "custom")));
+        assertNotNull(OsmPbfTransformation.optionsError(parse("-pg_table_am", "heap; SELECT 1")));
+        assertNotNull(OsmPbfTransformation.optionsError(parse("-pg_table_am", "custom", "-pg_table_am_extension", "a.b")));
+        assertNotNull(OsmPbfTransformation.optionsError(parse("-updatable", "-pg_table_am", "columnar",
+                "-pg_table_am_extension", "citus")));
+        assertNotNull(OsmPbfTransformation.optionsError(parse("-update", "-pg_jdbc_url", "jdbc:postgresql:osm",
+                "-pg_table_am", "custom")));
+    }
+
+    @Test
     void run_geoParquetVersionWithArrowIpc_invalidArgumentsExitCode() throws Exception {
         StringBuilder stderr = new StringBuilder();
 

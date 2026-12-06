@@ -1,5 +1,6 @@
 package com.github.isuhorukov.osm.pgsnapshot.output;
 
+import com.github.isuhorukov.osm.pgsnapshot.TableAccessMethod;
 import com.github.isuhorukov.osm.pgsnapshot.admin.AdminColumns;
 import com.github.isuhorukov.osm.pgsnapshot.model.Partition;
 import com.github.isuhorukov.osm.pgsnapshot.model.statistics.BlockStat;
@@ -24,22 +25,22 @@ public class PartitioningScriptWriter {
 
     public static void savePartitioningScripts(File resultDirectory, int scriptCount,
                                                double thresholdPercentFromMaxPartition,
-                                               List<BlockStat> blockStatistics, boolean storeColumnar) {
+                                               List<BlockStat> blockStatistics, TableAccessMethod storage) {
         savePartitioningScripts(resultDirectory, scriptCount, thresholdPercentFromMaxPartition, blockStatistics,
-                storeColumnar, false);
+                storage, false);
     }
 
     public static void savePartitioningScripts(File resultDirectory, int scriptCount,
                                                double thresholdPercentFromMaxPartition,
-                                               List<BlockStat> blockStatistics, boolean storeColumnar,
+                                               List<BlockStat> blockStatistics, TableAccessMethod storage,
                                                boolean updatable) {
         savePartitioningScripts(resultDirectory, scriptCount, thresholdPercentFromMaxPartition, blockStatistics,
-                storeColumnar, updatable, AdminColumns.NONE);
+                storage, updatable, AdminColumns.NONE);
     }
 
     public static void savePartitioningScripts(File resultDirectory, int scriptCount,
                                                double thresholdPercentFromMaxPartition,
-                                               List<BlockStat> blockStatistics, boolean storeColumnar,
+                                               List<BlockStat> blockStatistics, TableAccessMethod storage,
                                                boolean updatable, AdminColumns adminColumns) {
         List<TableStat> tableStat = blockStatistics.stream().map(statItem -> {
             if (statItem.getRelationCount() > 0) {
@@ -81,10 +82,10 @@ public class PartitioningScriptWriter {
         double avgWayPartitionSizeMb = partitionsWay.stream().map(Partition::getSerializedSize)
                 .collect(Collectors.averagingLong(Long::longValue)) / 1000000;
         log.info("{} {} {}", partitionsWay.size(), minWayPartitionSizeMb, avgWayPartitionSizeMb);
-        PartitionSplitter.createNodesScript(resultDirectory, scriptCount, partitionsNode, storeColumnar, updatable,
+        PartitionSplitter.createNodesScript(resultDirectory, scriptCount, partitionsNode, storage, updatable,
                 adminColumns.copyColumns());
-        PartitionSplitter.createWaysScript(resultDirectory, scriptCount, partitionsWay, storeColumnar, updatable,
+        PartitionSplitter.createWaysScript(resultDirectory, scriptCount, partitionsWay, storage, updatable,
                 adminColumns.copyColumns());
-        PartitionSplitter.createMultipolygonScript(resultDirectory, partitionsWay, storeColumnar);
+        PartitionSplitter.createMultipolygonScript(resultDirectory, partitionsWay, storage);
     }
 }

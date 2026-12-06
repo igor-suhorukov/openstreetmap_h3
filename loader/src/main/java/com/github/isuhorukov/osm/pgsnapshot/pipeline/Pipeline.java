@@ -372,7 +372,7 @@ public class Pipeline {
 
         ResourceCopier.copyOsmiumSettings(resultDirectory);
         if (parameters.isSavePostgresqlTsv()) {
-            ResourceCopier.copyResources(resultDirectory, parameters.isColumnarStorage(), parameters.isUpdatable(),
+            ResourceCopier.copyResources(resultDirectory, parameters.getTableAccessMethod(), parameters.isUpdatable(),
                     adminColumns());
             DirectoryPostgresqlResources postgresqlResources = new DirectoryPostgresqlResources(resultDirectory);
             for (TagExtension tagExtension : tagExtensions) {
@@ -440,9 +440,9 @@ public class Pipeline {
                                     List<BlockStat> blockStatistics, long multipolygonCount)
             throws IOException, InterruptedException {
         PartitioningScriptWriter.savePartitioningScripts(resultDirectory, parameters.getScriptCount(),
-                parameters.getThresholdPercentFromMaxPartition(), blockStatistics, parameters.isColumnarStorage(),
+                parameters.getThresholdPercentFromMaxPartition(), blockStatistics, parameters.getTableAccessMethod(),
                 parameters.isUpdatable(), adminColumns());
-        ResourceCopier.copyImportScripts(resultDirectory, parameters.isColumnarStorage(), parameters.isUpdatable(),
+        ResourceCopier.copyImportScripts(resultDirectory, parameters.getTableAccessMethod(), parameters.isUpdatable(),
                 adminColumns());
         return externalProcessing.splitMultipolygonsAndWriteScripts(resultDirectory, parameters.getScriptCount(),
                 multipolygonCount);

@@ -170,8 +170,17 @@ public class OsmPbfTransformation {
     }
 
     static String updateOptionsError(CliParameters parameters) {
-        if (parameters.isUpdatable() && parameters.isColumnarStorage()) {
-            return "-updatable and -update can't be combined with -columnar_storage: columnar tables don't support UPDATE and DELETE";
+        TableAccessMethod storage;
+        try {
+            storage = parameters.getTableAccessMethod();
+        } catch (IllegalArgumentException e) {
+            return e.getMessage();
+        }
+        if (parameters.isUpdatable() && storage.isCitusColumnar()) {
+            return "-updatable and -update can't be combined with -columnar_storage or Citus columnar tables: incremental updates require row changes";
+        }
+        if (parameters.isUpdate() && storage != TableAccessMethod.DEFAULT) {
+            return "-pg_table_am applies only to the initial load. -update uses the existing tables";
         }
         if (parameters.isUpdate() && !parameters.isLoadPostgresqlJdbc()) {
             return "-update requires -pg_jdbc_url";

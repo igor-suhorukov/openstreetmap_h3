@@ -1,5 +1,6 @@
 package com.github.isuhorukov.osm.pgsnapshot.jdbc;
 
+import com.github.isuhorukov.osm.pgsnapshot.TableAccessMethod;
 import com.github.isuhorukov.osm.pgsnapshot.model.Partition;
 import com.github.isuhorukov.osm.pgsnapshot.util.PartitionSplitter;
 
@@ -12,11 +13,11 @@ final class PartitionTable {
     private final String analyzeSql;
     private final String attachSql;
 
-    PartitionTable(String entityName, String copyColumns, Partition partition, boolean storeColumnar) {
+    PartitionTable(String entityName, String copyColumns, Partition partition, TableAccessMethod storage) {
         this.entityName = entityName;
         this.name = PartitionSplitter.partitionTableName(entityName, partition.getId());
-        this.createSql = PartitionSplitter.createPartitionTableSql(entityName, partition.getId(), storeColumnar);
-        this.copySql = PartitionSplitter.copyPartitionSql(entityName, partition.getId(), copyColumns, "STDIN", storeColumnar);
+        this.createSql = PartitionSplitter.createPartitionTableSql(entityName, partition.getId(), storage);
+        this.copySql = PartitionSplitter.copyPartitionSql(entityName, partition.getId(), copyColumns, "STDIN", storage);
         this.analyzeSql = PartitionSplitter.analyzePartitionSql(entityName, partition.getId());
         this.attachSql = PartitionSplitter.attachPartitionSql(entityName, partition);
     }

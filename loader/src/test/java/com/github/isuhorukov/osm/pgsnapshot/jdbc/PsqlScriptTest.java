@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Test;
 import java.util.List;
 import java.util.stream.Collectors;
 
+import static com.github.isuhorukov.osm.pgsnapshot.TableAccessMethod.DEFAULT;
 import static org.junit.jupiter.api.Assertions.*;
 
 class PsqlScriptTest {
@@ -116,7 +117,7 @@ class PsqlScriptTest {
 
     @Test
     void parse_databaseInitScript_schemaAfterConnect() throws Exception {
-        List<PsqlCommand> commands = PsqlScript.parse(ResourceCopier.databaseInitScript(false)).afterLastConnect();
+        List<PsqlCommand> commands = PsqlScript.parse(ResourceCopier.databaseInitScript(DEFAULT)).afterLastConnect();
         List<String> sql = commands.stream().filter(command -> !command.isMeta()).map(PsqlCommand::getSql)
                 .collect(Collectors.toList());
 

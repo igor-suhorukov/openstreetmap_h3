@@ -12,6 +12,8 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
+import static com.github.isuhorukov.osm.pgsnapshot.TableAccessMethod.CITUS;
+import static com.github.isuhorukov.osm.pgsnapshot.TableAccessMethod.DEFAULT;
 import static org.junit.jupiter.api.Assertions.*;
 
 class PartitioningScriptWriterTest {
@@ -58,7 +60,7 @@ class PartitioningScriptWriterTest {
 
         // relation block should be silently skipped — no exception
         assertDoesNotThrow(() -> PartitioningScriptWriter.savePartitioningScripts(
-                resultDir, 1, 0.48, List.of(relBlock, wayBlock), false));
+                resultDir, 1, 0.48, List.of(relBlock, wayBlock), DEFAULT));
     }
 
     @Test
@@ -71,7 +73,7 @@ class PartitioningScriptWriterTest {
         List<BlockStat> blocks = List.of(mixedBlock);
 
         assertThrows(IllegalStateException.class, () ->
-                PartitioningScriptWriter.savePartitioningScripts(resultDir, 1, 0.48, blocks, false));
+                PartitioningScriptWriter.savePartitioningScripts(resultDir, 1, 0.48, blocks, DEFAULT));
     }
 
     @Test
@@ -86,7 +88,7 @@ class PartitioningScriptWriterTest {
         BlockStat wayBlock = blockWithWays(1L, Collections.singletonMap((short) 100, singleStat((short) 100)));
 
         assertDoesNotThrow(() -> PartitioningScriptWriter.savePartitioningScripts(
-                resultDir, 1, 0.48, List.of(nodeBlockNullStat, wayBlock), false));
+                resultDir, 1, 0.48, List.of(nodeBlockNullStat, wayBlock), DEFAULT));
     }
 
     @Test
@@ -100,7 +102,7 @@ class PartitioningScriptWriterTest {
         BlockStat wayBlock = blockWithWays(1L, Collections.singletonMap((short) 100, singleStat((short) 100)));
 
         assertDoesNotThrow(() -> PartitioningScriptWriter.savePartitioningScripts(
-                resultDir, 1, 0.48, List.of(wayBlockNullStat, wayBlock), false));
+                resultDir, 1, 0.48, List.of(wayBlockNullStat, wayBlock), DEFAULT));
     }
 
     @Test
@@ -112,7 +114,7 @@ class PartitioningScriptWriterTest {
         List<BlockStat> blocks = List.of(emptyBlock);
 
         assertThrows(IllegalStateException.class, () ->
-                PartitioningScriptWriter.savePartitioningScripts(resultDir, 1, 0.48, blocks, false));
+                PartitioningScriptWriter.savePartitioningScripts(resultDir, 1, 0.48, blocks, DEFAULT));
     }
 
     @Test
@@ -128,7 +130,7 @@ class PartitioningScriptWriterTest {
         BlockStat wayBlock = blockWithWays(1L, Collections.singletonMap((short) 100, singleStat((short) 100)));
 
         assertDoesNotThrow(() -> PartitioningScriptWriter.savePartitioningScripts(
-                resultDir, 1, 0.48, List.of(nodeBlock, wayBlock), false));
+                resultDir, 1, 0.48, List.of(nodeBlock, wayBlock), DEFAULT));
 
         File[] sqlFiles = new File(resultDir, ResultLayout.SQL_DIR).listFiles(
                 (d, name) -> name.startsWith("nodes_import_"));
@@ -145,7 +147,7 @@ class PartitioningScriptWriterTest {
         BlockStat wayBlock = blockWithWays(0L, wayStat);
 
         assertDoesNotThrow(() -> PartitioningScriptWriter.savePartitioningScripts(
-                resultDir, 1, 0.48, List.of(wayBlock), false));
+                resultDir, 1, 0.48, List.of(wayBlock), DEFAULT));
 
         File[] sqlFiles = new File(resultDir, ResultLayout.SQL_DIR).listFiles(
                 (d, name) -> name.startsWith("ways_import_"));
@@ -162,7 +164,7 @@ class PartitioningScriptWriterTest {
         BlockStat wayBlock = blockWithWays(0L, wayStat);
 
         assertDoesNotThrow(() -> PartitioningScriptWriter.savePartitioningScripts(
-                resultDir, 1, 0.48, List.of(wayBlock), true));
+                resultDir, 1, 0.48, List.of(wayBlock), CITUS));
     }
 
     @Test
@@ -177,8 +179,8 @@ class PartitioningScriptWriterTest {
         List<BlockStat> blocks = List.of(blockWithWays(0L, wayStat),
                 blockWithNodes(1L, Collections.singletonMap((short) 24898, singleStat((short) 24898))));
 
-        PartitioningScriptWriter.savePartitioningScripts(plainDir, 1, 0.48, blocks, false);
-        PartitioningScriptWriter.savePartitioningScripts(updatableDir, 1, 0.48, blocks, false, true);
+        PartitioningScriptWriter.savePartitioningScripts(plainDir, 1, 0.48, blocks, DEFAULT);
+        PartitioningScriptWriter.savePartitioningScripts(updatableDir, 1, 0.48, blocks, DEFAULT, true);
 
         String plainNodes = java.nio.file.Files.readString(new File(plainDir, "sql/nodes_import_000.sql").toPath());
         String updatableNodes = java.nio.file.Files.readString(new File(updatableDir, "sql/nodes_import_000.sql").toPath());

@@ -330,7 +330,7 @@ public class OsmPbfTransformationTest {
                         "multipolygon_insert.sql 1500\n" +
                         "multipolygon.sql 456\n" +
                         "h3_poly.tsv.gz 3315290\n" +
-                        "database_init.sql 12254\n" +
+                        "database_init.sql 12245\n" +
                         "database_after_init.sql 4876",
                 Arrays.stream(Objects.requireNonNull(
                                 Arrays.stream(files).filter(file -> "static".equals(file.getName())).
@@ -343,7 +343,7 @@ public class OsmPbfTransformationTest {
                         "multipolygon_insert.sql 5259dbea7e04b6e7b47838f913475e22\n" +
                         "multipolygon.sql 4c88c2c2f57396ccf0609e3eefb59708\n" +
                         "h3_poly.tsv.gz 680d35581dc024ff1006b22067a96c89\n" +
-                        "database_init.sql 14c8c0bdae5da333aa6d878beb421bf6\n" +
+                        "database_init.sql a54e2b744ad1ebf7dd3eeea65f4022d1\n" +
                         "database_after_init.sql 5f2ffc1ccbdd46fe8869b4012a5828a9",
                 Arrays.stream(Objects.requireNonNull(
                                 Arrays.stream(files).filter(file -> "static".equals(file.getName())).

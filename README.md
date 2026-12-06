@@ -1,5 +1,5 @@
 # openstreetmap_h3
-OSM planet dump high performance data loader. Transform OpenStreetMap World/Region PBF dump into partitioned by [H3 regions](https://h3geo.org) PostGIS pgsnapshot (lossless) OSM schema representation and/or into ArrowIPC/Parquet dumps [with schema](https://github.com/igor-suhorukov/openstreetmap_h3/tree/master/src/main/resources/schema). "columnar_storage" option activate Citus columnar storage in PostgreSQL to speedup aggregation queries (requires PostgreSQL with Citus: the image from postgis_docker-master contains only PostGIS, hstore and h3).
+OSM planet dump high performance data loader. Transform OpenStreetMap World/Region PBF dump into partitioned by [H3 regions](https://h3geo.org) PostGIS pgsnapshot (lossless) OSM schema representation and/or into ArrowIPC/Parquet dumps [with schema](https://github.com/igor-suhorukov/openstreetmap_h3/tree/master/src/main/resources/schema). Use `-pg_table_am` to select the PostgreSQL table access method for spatial partitions, for example `vexec_parquet`. The existing `-columnar_storage` option selects Citus columnar storage.
 
 More details in [blog posts](https://habr.com/en/post/717408)...
 
@@ -82,7 +82,7 @@ Usage: <main class> [options]
       Collect only statistics from data - partition distribution
       Default: false
     -columnar_storage
-      Use columnar storage in PostgreSql tables for nodes/ways/multipolygon
+      Use Citus columnar storage for nodes, ways and multipolygon partitions
       Default: false
     -data_partition_ratio
       Filling ratio from maximum size of partition. This parameter change 
@@ -109,6 +109,10 @@ Usage: <main class> [options]
       Script count for PostgreSQL parallel COPY, or COPY connection count with 
       -pg_jdbc_url
       Default: 4
+    -pg_table_am
+      PostgreSQL table access method for nodes, ways and multipolygon partitions
+    -pg_table_am_extension
+      Create this extension in the target database before using -pg_table_am
     -preserve_all_nodes
       Preserve all nodes information in case of 'true' or only nodes with tags 
       or referenced from relations in other case
@@ -588,7 +592,7 @@ cat /home/acc/dev/map/thailand/thailand-latest_loc_ways/multipolygon/source.tsv 
 The image from `postgis_docker-master` imports the data in four steps: `static/database_init.sql`, then all `sql/*.sql`
 scripts in parallel (nodes and ways partitions balanced by size, relations, ways crossing H3 cells, multipolygon parts),
 then all `sql_finalize/*.sql` scripts in parallel (multipolygons, the default ways partition, statistics) and finally
-`static/database_after_init.sql`. Partitions are loaded with `COPY ... FREEZE`, so a fresh database needs no vacuum to
+`static/database_after_init.sql`. By default, heap partitions are loaded with `COPY ... FREEZE`, so a fresh database needs no vacuum to
 freeze or mark pages all-visible. Rebuild the image after updating the loader. For a one-time import
 `-c wal_level=minimal -c max_wal_senders=0` lets `COPY` skip WAL for the tables created in the same transaction.
 
@@ -783,6 +787,34 @@ osmworld=# select h3_3, count(*) from ways group by 1 order by 2 desc limit 20;
  25880 |  56838
 (20 rows)
 ```
+
+## Choose a PostgreSQL table access method
+
+Use `-pg_table_am <name>` on the initial load. Both the generated SQL scripts and the JDBC loader apply
+`USING` to every physical partition of `nodes`, `ways` and `multipolygon`, including the default partitions
+`ways_32767` and `multipolygon_32767`. Relations, staging tables and metadata use the database default.
+
+For pg_vexec, use a PostgreSQL server with PostGIS, hstore, h3 and the `vexec_parquet` extension installed.
+Include `vexec,vexec_parquet` in `shared_preload_libraries` when starting that server.
+The loader can then create the extension in the target database and write the rows into managed Parquet tables.
+[pg_vexec Parquet setup](https://github.com/igor-suhorukov/pg_vexec/blob/main/modules/vexec_parquet/README.md)
+
+```bash
+java -jar loader/target/osm-to-pgsnapshot-schema-ng-1.0-SNAPSHOT.jar \
+  -source_pbf cyprus-latest.osm.pbf \
+  -pg_jdbc_url 'jdbc:postgresql://localhost:5432/osmworld?user=postgres' \
+  -pg_table_am vexec_parquet -pg_table_am_extension vexec_parquet
+```
+
+Omit `-pg_jdbc_url` to generate the TSV files and SQL scripts for the same storage layout. Omit
+`-pg_table_am_extension` when the access method is already registered in the target database.
+Pass the exact catalog names for the method and its provider. Each can have a different name.
+To list registered table access methods, run `SELECT amname FROM pg_am WHERE amtype = 't' ORDER BY amname`.
+
+The method must support the OSM column types (including PostGIS geometry, hstore and arrays), bulk writes,
+and the unique B-tree and GiST indexes created during finalization. The loader omits `COPY FREEZE` for
+explicit methods other than `heap`. For incremental updates, choose a method supporting row changes and use
+`-updatable` at initial load. Subsequent `-update` runs use the existing partitions.
 
 ## Load directly into PostgreSQL over JDBC:
 With `-pg_jdbc_url` the loader streams rows into PostgreSQL with `COPY ... FROM STDIN` and writes no TSV files, import

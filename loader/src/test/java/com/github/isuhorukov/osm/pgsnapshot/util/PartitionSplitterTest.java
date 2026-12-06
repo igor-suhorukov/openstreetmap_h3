@@ -12,6 +12,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.stream.Collectors;
 
+import static com.github.isuhorukov.osm.pgsnapshot.TableAccessMethod.CITUS;
+import static com.github.isuhorukov.osm.pgsnapshot.TableAccessMethod.DEFAULT;
 import static org.junit.jupiter.api.Assertions.*;
 
 class PartitionSplitterTest {
@@ -67,7 +69,7 @@ class PartitionSplitterTest {
         ResultLayout.prepareResultDirectories(resultDir, true, false);
 
         int scripts = PartitionSplitter.createWaysScript(resultDir, 4,
-                List.of(partition(0, 10, (short) 1, (short) 2), partition(1, 50, (short) 12)), false);
+                List.of(partition(0, 10, (short) 1, (short) 2), partition(1, 50, (short) 12)), DEFAULT);
 
         assertEquals(2, scripts);
         String largest = Files.readString(new File(resultDir, "sql/ways_import_000.sql").toPath());
@@ -86,10 +88,10 @@ class PartitionSplitterTest {
         File resultDir = tempDir.toFile();
         ResultLayout.prepareResultDirectories(resultDir, true, false);
 
-        PartitionSplitter.createNodesScript(resultDir, 1, List.of(partition(0, 10, (short) 1)), true);
+        PartitionSplitter.createNodesScript(resultDir, 1, List.of(partition(0, 10, (short) 1)), CITUS);
 
         String script = Files.readString(new File(resultDir, "sql/nodes_import_000.sql").toPath());
-        assertTrue(script.contains("(like nodes) USING COLUMNAR;"), script);
+        assertTrue(script.contains("(like nodes) USING \"columnar\";"), script);
         assertTrue(script.contains("NULL '\\N' CSV;"), script);
         assertFalse(script.contains("FREEZE"), script);
         assertTrue(script.contains("ANALYZE \"nodes_000\";"), script);
@@ -110,8 +112,8 @@ class PartitionSplitterTest {
         File resultDir = tempDir.toFile();
         ResultLayout.prepareResultDirectories(resultDir, true, false);
 
-        PartitionSplitter.createNodesScript(resultDir, 1, List.of(partition(0, 10, (short) 1)), false, true);
-        PartitionSplitter.createWaysScript(resultDir, 1, List.of(partition(0, 10, (short) 1)), false, true);
+        PartitionSplitter.createNodesScript(resultDir, 1, List.of(partition(0, 10, (short) 1)), DEFAULT, true);
+        PartitionSplitter.createWaysScript(resultDir, 1, List.of(partition(0, 10, (short) 1)), DEFAULT, true);
 
         assertTrue(Files.readString(new File(resultDir, "sql/nodes_import_000.sql").toPath())
                 .contains("COPY \"nodes_000\"(h3_3,h3_8,id,geom,tags,version) FROM '/input/nodes/00001.tsv'"));
@@ -141,7 +143,7 @@ class PartitionSplitterTest {
         File resultDir = tempDir.toFile();
         ResultLayout.prepareResultDirectories(resultDir, true, false);
 
-        PartitionSplitter.createNodesScript(resultDir, 1, List.of(partition(3, 0)), false, true);
+        PartitionSplitter.createNodesScript(resultDir, 1, List.of(partition(3, 0)), DEFAULT, true);
 
         String script = Files.readString(new File(resultDir, "sql/nodes_import_000.sql").toPath());
         assertTrue(script.contains("CREATE TABLE \"nodes_003\" (like nodes) ;"), script);

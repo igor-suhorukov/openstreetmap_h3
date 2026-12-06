@@ -139,17 +139,30 @@ class PostgresqlJdbcLoadTest {
     void run_pgJdbcUrl_sameContentAsImportedFilesWithoutWritingFiles() throws Exception {
         createDatabase("osm_jdbc");
         createDatabase("osm_files");
+        for (String db : List.of("osm_files", "osm_jdbc")) {
+            try (Connection connection = DriverManager.getConnection(url(db));
+                 Statement statement = connection.createStatement()) {
+                statement.execute("CREATE ACCESS METHOD osm_test_am TYPE TABLE HANDLER heap_tableam_handler");
+            }
+        }
         Path jdbcPbf = samplePbf("jdbc");
         Path filesPbf = samplePbf("files");
 
-        assertEquals(0, runJdbc(jdbcPbf, "osm_jdbc", "-test_tag_value", "v"));
+        assertEquals(0, runJdbc(jdbcPbf, "osm_jdbc", "-test_tag_value", "v", "-pg_table_am", "osm_test_am"));
         assertEquals(0, OsmPbfTransformation.run(new String[]{"-source_pbf", filesPbf.toString(), "-osmium_docker", "false",
-                "-worker_threads", "2", "-pg_script_count", "2", "-test_tag_value", "v"}));
+                "-worker_threads", "2", "-pg_script_count", "2", "-test_tag_value", "v", "-pg_table_am", "osm_test_am"}));
         try (Connection connection = DriverManager.getConnection(url("osm_files"))) {
             ResultDirectoryImport.importResultDirectory(connection, filesPbf.resolveSibling("sample_loc_ways").toFile());
         }
 
         assertEquals(List.of("sample.osm.pbf"), fileNames(jdbcPbf.getParent()));
+        for (String db : List.of("osm_files", "osm_jdbc")) {
+            assertEquals("osm_test_am", query(db, "SELECT string_agg(DISTINCT a.amname::text, ',') FROM pg_inherits i "
+                    + "JOIN pg_class c ON c.oid = i.inhrelid JOIN pg_am a ON a.oid = c.relam "
+                    + "WHERE i.inhparent IN ('nodes'::regclass, 'ways'::regclass, 'multipolygon'::regclass)"));
+            assertEquals("heap", query(db, "SELECT a.amname FROM pg_class c JOIN pg_am a ON a.oid = c.relam "
+                    + "WHERE c.oid = 'relations'::regclass"));
+        }
         for (String contentQuery : CONTENT_QUERIES) {
             assertEquals(query("osm_files", contentQuery), query("osm_jdbc", contentQuery), contentQuery);
         }

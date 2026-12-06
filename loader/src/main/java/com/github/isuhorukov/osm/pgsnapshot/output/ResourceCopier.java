@@ -1,5 +1,6 @@
 package com.github.isuhorukov.osm.pgsnapshot.output;
 
+import com.github.isuhorukov.osm.pgsnapshot.TableAccessMethod;
 import com.github.isuhorukov.osm.pgsnapshot.admin.AdminColumns;
 import com.github.isuhorukov.osm.pgsnapshot.util.PartitionSplitter;
 import org.apache.commons.io.IOUtils;
@@ -32,7 +33,7 @@ public class ResourceCopier {
     public static final String ADMIN_UNITS_IMPORT_SQL = "admin_units_import.sql";
     private static final String UPDATABLE_SCHEMA_SQL = "updatable_schema.sql";
     private static final String OSM_IMPORT_STATE_SQL = "osm_import_state.sql";
-    private static final String SUBSTITUTE = "${substitute}";
+    private static final String TABLE_AM = "${table_am}";
     private static final String OSM_IMPORT_STATE = "${osm_import_state}";
 
     private ResourceCopier() {
@@ -43,38 +44,38 @@ public class ResourceCopier {
         copyResource("/" + OSMIUM_EXPORT_JSON, new File(staticDir, OSMIUM_EXPORT_JSON));
     }
 
-    public static void copyResources(File resultDir, boolean columnarStorage) throws IOException {
-        copyResources(resultDir, columnarStorage, false);
+    public static void copyResources(File resultDir, TableAccessMethod storage) throws IOException {
+        copyResources(resultDir, storage, false);
     }
 
-    public static void copyResources(File resultDir, boolean columnarStorage, boolean updatable) throws IOException {
-        copyResources(resultDir, columnarStorage, updatable, AdminColumns.NONE);
+    public static void copyResources(File resultDir, TableAccessMethod storage, boolean updatable) throws IOException {
+        copyResources(resultDir, storage, updatable, AdminColumns.NONE);
     }
 
-    public static void copyResources(File resultDir, boolean columnarStorage, boolean updatable,
+    public static void copyResources(File resultDir, TableAccessMethod storage, boolean updatable,
                                      AdminColumns adminColumns) throws IOException {
         File staticDir = new File(resultDir, ResultLayout.STATIC_DIR);
         copyResource("/" + H3_POLY_TSV_GZ, new File(staticDir, H3_POLY_TSV_GZ));
-        write(new File(staticDir, DATABASE_INIT_SQL), databaseInitScript(columnarStorage, updatable, adminColumns));
-        write(new File(staticDir, MULTIPOLYGON_SQL), multipolygonScript(columnarStorage));
+        write(new File(staticDir, DATABASE_INIT_SQL), databaseInitScript(storage, updatable, adminColumns));
+        write(new File(staticDir, MULTIPOLYGON_SQL), multipolygonScript(storage));
         write(new File(staticDir, MULTIPOLYGON_INSERT_SQL), multipolygonInsertScript(adminColumns));
         write(new File(staticDir, DATABASE_AFTER_INIT_SQL), databaseAfterInitScript(updatable));
     }
 
-    public static void copyImportScripts(File resultDir, boolean columnarStorage) throws IOException {
-        copyImportScripts(resultDir, columnarStorage, false);
+    public static void copyImportScripts(File resultDir, TableAccessMethod storage) throws IOException {
+        copyImportScripts(resultDir, storage, false);
     }
 
-    public static void copyImportScripts(File resultDir, boolean columnarStorage, boolean updatable) throws IOException {
-        copyImportScripts(resultDir, columnarStorage, updatable, AdminColumns.NONE);
+    public static void copyImportScripts(File resultDir, TableAccessMethod storage, boolean updatable) throws IOException {
+        copyImportScripts(resultDir, storage, updatable, AdminColumns.NONE);
     }
 
-    public static void copyImportScripts(File resultDir, boolean columnarStorage, boolean updatable,
+    public static void copyImportScripts(File resultDir, TableAccessMethod storage, boolean updatable,
                                          AdminColumns adminColumns) throws IOException {
         File sqlDir = new File(resultDir, ResultLayout.SQL_DIR);
         File sqlFinalizeDir = new File(resultDir, ResultLayout.SQL_FINALIZE_DIR);
         write(new File(sqlDir, RELATIONS_IMPORT_SQL), relationsImportScript(updatable));
-        write(new File(sqlDir, WAYS_32767_IMPORT_SQL), ways32767ImportScript(columnarStorage, updatable, adminColumns));
+        write(new File(sqlDir, WAYS_32767_IMPORT_SQL), ways32767ImportScript(storage, updatable, adminColumns));
         write(new File(sqlFinalizeDir, WAYS_DEFAULT_PARTITION_SQL), waysDefaultPartitionScript(updatable));
         write(new File(sqlFinalizeDir, NODES_ANALYZE_SQL), nodesAnalyzeScript(updatable));
         copyResource("/" + MULTIPOLYGON_IMPORT_SQL, new File(sqlFinalizeDir, MULTIPOLYGON_IMPORT_SQL));
@@ -83,19 +84,18 @@ public class ResourceCopier {
         }
     }
 
-    public static String databaseInitScript(boolean columnarStorage) throws IOException {
-        return databaseInitScript(columnarStorage, false);
+    public static String databaseInitScript(TableAccessMethod storage) throws IOException {
+        return databaseInitScript(storage, false);
     }
 
-    public static String databaseInitScript(boolean columnarStorage, boolean updatable) throws IOException {
-        return databaseInitScript(columnarStorage, updatable, AdminColumns.NONE);
+    public static String databaseInitScript(TableAccessMethod storage, boolean updatable) throws IOException {
+        return databaseInitScript(storage, updatable, AdminColumns.NONE);
     }
 
-    public static String databaseInitScript(boolean columnarStorage, boolean updatable, AdminColumns adminColumns)
+    public static String databaseInitScript(TableAccessMethod storage, boolean updatable, AdminColumns adminColumns)
             throws IOException {
         Map<String, String> substitutes = new LinkedHashMap<>();
-        substitutes.put(SUBSTITUTE, columnarStorage
-                ? "CREATE EXTENSION citus;\nALTER SYSTEM SET columnar.compression TO 'none';\nSELECT pg_reload_conf();" : "");
+        substitutes.put("${table_am_extension}", storage.extensionSql());
         substitutes.put("${updatable_schema}", updatable ? "\n" + resource("/" + UPDATABLE_SCHEMA_SQL).trim() : "");
         substitutes.put("${admin_columns}", adminColumns.columnDefinitions());
         substitutes.put("${preimport_admin_columns}", adminColumns.inlineColumnDefinitions());
@@ -108,9 +108,9 @@ public class ResourceCopier {
                 Collections.singletonMap(OSM_IMPORT_STATE, updatable ? osmImportStateCopy() : ""));
     }
 
-    public static String multipolygonScript(boolean columnarStorage) throws IOException {
+    public static String multipolygonScript(TableAccessMethod storage) throws IOException {
         return resourceWithSubstitutes("/" + MULTIPOLYGON_SQL,
-                Collections.singletonMap(SUBSTITUTE, columnarStorage ? "USING COLUMNAR" : ""));
+                Collections.singletonMap(TABLE_AM, storage.usingClause()));
     }
 
     public static String multipolygonInsertScript() throws IOException {
@@ -130,18 +130,18 @@ public class ResourceCopier {
         return resourceWithSubstitutes("/" + RELATIONS_IMPORT_SQL, substitutes);
     }
 
-    public static String ways32767ImportScript(boolean columnarStorage) throws IOException {
-        return ways32767ImportScript(columnarStorage, false);
+    public static String ways32767ImportScript(TableAccessMethod storage) throws IOException {
+        return ways32767ImportScript(storage, false);
     }
 
-    public static String ways32767ImportScript(boolean columnarStorage, boolean updatable) throws IOException {
-        return ways32767ImportScript(columnarStorage, updatable, AdminColumns.NONE);
+    public static String ways32767ImportScript(TableAccessMethod storage, boolean updatable) throws IOException {
+        return ways32767ImportScript(storage, updatable, AdminColumns.NONE);
     }
 
-    public static String ways32767ImportScript(boolean columnarStorage, boolean updatable, AdminColumns adminColumns)
+    public static String ways32767ImportScript(TableAccessMethod storage, boolean updatable, AdminColumns adminColumns)
             throws IOException {
         Map<String, String> substitutes = new LinkedHashMap<>();
-        substitutes.put(SUBSTITUTE, columnarStorage ? "SELECT alter_table_set_access_method('ways_32767', 'columnar');" : "");
+        substitutes.put(TABLE_AM, storage == TableAccessMethod.DEFAULT ? "" : " " + storage.usingClause());
         substitutes.put("${way_columns}", PartitionSplitter.wayColumns(updatable) + adminColumns.copyColumns());
         substitutes.put("${way_version_columns}", updatable ? PartitionSplitter.WAY_VERSION_COLUMNS : "");
         substitutes.put("${way_admin_columns}", adminColumns.copyColumns());

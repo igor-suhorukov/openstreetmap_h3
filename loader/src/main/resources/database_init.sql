@@ -17,7 +17,7 @@ create database osmworld encoding 'UTF-8';
 
 CREATE EXTENSION IF NOT EXISTS postgis;
 CREATE EXTENSION IF NOT EXISTS hstore;
-${substitute}
+${table_am_extension}
 -- https://github.com/citusdata/citus/blob/main/src/backend/columnar/README.md
 BEGIN;
 

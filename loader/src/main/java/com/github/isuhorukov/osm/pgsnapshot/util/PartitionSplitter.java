@@ -1,5 +1,6 @@
 package com.github.isuhorukov.osm.pgsnapshot.util;
 
+import com.github.isuhorukov.osm.pgsnapshot.TableAccessMethod;
 import com.github.isuhorukov.osm.pgsnapshot.model.Partition;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -16,7 +17,6 @@ public class PartitionSplitter {
 
     public static final int LOWER_H3_3_BOUND = -32768;
     public static final int HIGH_H3_3_BOUND = 32695;
-    public static final String USING_COLUMNAR = "USING COLUMNAR";
     public static final String NODES = "nodes";
     public static final String WAYS = "ways";
     public static final String NODE_COLUMNS = "h3_3,h3_8,id,geom,tags";
@@ -40,38 +40,38 @@ public class PartitionSplitter {
         return updatable ? RELATION_COLUMNS + VERSION_COLUMN : RELATION_COLUMNS;
     }
 
-    public static int createNodesScript(File resultDirectory, int scriptCount, List<Partition> partitions, boolean storeColumnar) {
-        return createNodesScript(resultDirectory, scriptCount, partitions, storeColumnar, false);
+    public static int createNodesScript(File resultDirectory, int scriptCount, List<Partition> partitions, TableAccessMethod storage) {
+        return createNodesScript(resultDirectory, scriptCount, partitions, storage, false);
     }
 
     public static int createNodesScript(File resultDirectory, int scriptCount, List<Partition> partitions,
-                                        boolean storeColumnar, boolean updatable) {
-        return createNodesScript(resultDirectory, scriptCount, partitions, storeColumnar, updatable, "");
+                                        TableAccessMethod storage, boolean updatable) {
+        return createNodesScript(resultDirectory, scriptCount, partitions, storage, updatable, "");
     }
 
     public static int createNodesScript(File resultDirectory, int scriptCount, List<Partition> partitions,
-                                        boolean storeColumnar, boolean updatable, String extraColumns) {
-        return createImportScript(resultDirectory, scriptCount, partitions, storeColumnar, NODES,
+                                        TableAccessMethod storage, boolean updatable, String extraColumns) {
+        return createImportScript(resultDirectory, scriptCount, partitions, storage, NODES,
                 nodeColumns(updatable) + extraColumns);
     }
 
-    public static int createWaysScript(File resultDirectory, int scriptCount, List<Partition> partitions, boolean storeColumnar) {
-        return createWaysScript(resultDirectory, scriptCount, partitions, storeColumnar, false);
+    public static int createWaysScript(File resultDirectory, int scriptCount, List<Partition> partitions, TableAccessMethod storage) {
+        return createWaysScript(resultDirectory, scriptCount, partitions, storage, false);
     }
 
     public static int createWaysScript(File resultDirectory, int scriptCount, List<Partition> partitions,
-                                       boolean storeColumnar, boolean updatable) {
-        return createWaysScript(resultDirectory, scriptCount, partitions, storeColumnar, updatable, "");
+                                       TableAccessMethod storage, boolean updatable) {
+        return createWaysScript(resultDirectory, scriptCount, partitions, storage, updatable, "");
     }
 
     public static int createWaysScript(File resultDirectory, int scriptCount, List<Partition> partitions,
-                                       boolean storeColumnar, boolean updatable, String extraColumns) {
-        return createImportScript(resultDirectory, scriptCount, partitions, storeColumnar, WAYS,
+                                       TableAccessMethod storage, boolean updatable, String extraColumns) {
+        return createImportScript(resultDirectory, scriptCount, partitions, storage, WAYS,
                 wayColumns(updatable) + extraColumns);
     }
 
     private static int createImportScript(File resultDirectory, int scriptCount, List<Partition> partitions,
-                                          boolean storeColumnar, String entityName, String copyColumns) {
+                                          TableAccessMethod storage, String entityName, String copyColumns) {
         final List<List<Partition>> partition = balanceBySize(partitions, scriptCount);
         for (int partIdx = 0; partIdx < partition.size(); partIdx++) {
             List<Partition> part = partition.get(partIdx);
@@ -80,12 +80,12 @@ public class PartitionSplitter {
                 appendScriptHead(scriptName, scriptOs);
                 scriptOs.write("BEGIN;\n".getBytes(StandardCharsets.UTF_8));
                 for (Partition currentPart : part) {
-                    writeLine(scriptOs, createPartitionTableSql(entityName, currentPart.getId(), storeColumnar));
+                    writeLine(scriptOs, createPartitionTableSql(entityName, currentPart.getId(), storage));
                     List<Short> h33RegionsInside = currentPart.getH33RegionsInside();
                     Collections.sort(h33RegionsInside);
                     for (Short h33Region : h33RegionsInside) {
                         writeLine(scriptOs, copyPartitionSql(entityName, currentPart.getId(), copyColumns,
-                                String.format("'/input/%s/%05d.tsv'", entityName, h33Region), storeColumnar));
+                                String.format("'/input/%s/%05d.tsv'", entityName, h33Region), storage));
                     }
                     writeLine(scriptOs, analyzePartitionSql(entityName, currentPart.getId()));
                 }
@@ -108,15 +108,15 @@ public class PartitionSplitter {
         return String.format("%s_%03d", entityName, partitionId);
     }
 
-    public static String createPartitionTableSql(String entityName, int partitionId, boolean storeColumnar) {
+    public static String createPartitionTableSql(String entityName, int partitionId, TableAccessMethod storage) {
         return String.format("CREATE TABLE \"%s\" (like %s) %s;", partitionTableName(entityName, partitionId),
-                entityName, getColumnarString(storeColumnar));
+                entityName, storage.usingClause());
     }
 
     public static String copyPartitionSql(String entityName, int partitionId, String copyColumns, String source,
-                                          boolean storeColumnar) {
+                                          TableAccessMethod storage) {
         return String.format("COPY \"%s\"(%s) FROM %s DELIMITER E'\\t' ESCAPE '\\' NULL '\\N' CSV%s;",
-                partitionTableName(entityName, partitionId), copyColumns, source, storeColumnar ? "" : " FREEZE");
+                partitionTableName(entityName, partitionId), copyColumns, source, storage.copyFreeze() ? " FREEZE" : "");
     }
 
     public static String analyzePartitionSql(String entityName, int partitionId) {
@@ -154,29 +154,25 @@ public class PartitionSplitter {
         return bins;
     }
 
-    private static String getColumnarString(boolean storeColumnar) {
-        return storeColumnar ? USING_COLUMNAR : "";
-    }
-
     public static void appendScriptHead(String scriptName, FileOutputStream waysScriptOs) throws IOException {
         waysScriptOs.write(("SET application_name = 'psql "+ scriptName +"';\n").getBytes(StandardCharsets.UTF_8));
         waysScriptOs.write("\\timing on\n".getBytes(StandardCharsets.UTF_8));
     }
 
-    public static void createMultipolygonScript(File resultDirectory, List<Partition> partitions, boolean storeColumnar) {
+    public static void createMultipolygonScript(File resultDirectory, List<Partition> partitions, TableAccessMethod storage) {
         try (FileOutputStream waysScriptOs = new FileOutputStream(new File(resultDirectory, "static/" + MULTIPOLYGON_TABLES_SQL))) {
-            waysScriptOs.write(multipolygonTablesSql(partitions, storeColumnar).getBytes(StandardCharsets.UTF_8));
+            waysScriptOs.write(multipolygonTablesSql(partitions, storage).getBytes(StandardCharsets.UTF_8));
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }
     }
 
-    public static String multipolygonTablesSql(List<Partition> partitions, boolean storeColumnar) {
+    public static String multipolygonTablesSql(List<Partition> partitions, TableAccessMethod storage) {
         StringBuilder sql = new StringBuilder();
         for (Partition currentPart : partitions) {
             sql.append(String.format("CREATE TABLE  \"multipolygon_%03d\" PARTITION OF multipolygon FOR VALUES FROM (%s) TO (%s) %s;%n",
                     currentPart.getId(), currentPart.getMinRange(), currentPart.getMaxRange(),
-                    getColumnarString(storeColumnar)));
+                    storage.usingClause()));
         }
         return sql.toString();
     }

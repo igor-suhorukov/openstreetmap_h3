@@ -1,7 +1,7 @@
 \c osmworld
 \timing on
 
-create table multipolygon_32767 PARTITION OF multipolygon (check (h3_3=32767)) DEFAULT ${substitute};
+create table multipolygon_32767 PARTITION OF multipolygon (check (h3_3=32767)) DEFAULT ${table_am};
 CREATE EXTENSION IF NOT EXISTS h3;
 
 \i /input/static/multipolygon_insert.sql

@@ -6,6 +6,8 @@ import org.junit.jupiter.api.Test;
 import java.util.List;
 import java.util.stream.Collectors;
 
+import static com.github.isuhorukov.osm.pgsnapshot.TableAccessMethod.CITUS;
+import static com.github.isuhorukov.osm.pgsnapshot.TableAccessMethod.DEFAULT;
 import static org.junit.jupiter.api.Assertions.*;
 
 class StreamedScriptTest {
@@ -30,7 +32,7 @@ class StreamedScriptTest {
 
     @Test
     void of_ways32767ImportScript_streamedPreimportTable() throws Exception {
-        StreamedScript script = StreamedScript.of(ResourceCopier.ways32767ImportScript(false));
+        StreamedScript script = StreamedScript.of(ResourceCopier.ways32767ImportScript(DEFAULT));
 
         assertEquals("CREATE TABLE \"preimport_ways_32767\"  (like ways)", sql(script.getPrefix()).get(2));
         assertTrue(script.getCopySqlByInputPath().get("/input/ways/32767.tsv")
@@ -42,10 +44,10 @@ class StreamedScriptTest {
     }
 
     @Test
-    void of_ways32767ImportScriptColumnar_convertsDefaultPartition() throws Exception {
-        List<String> suffix = sql(StreamedScript.of(ResourceCopier.ways32767ImportScript(true)).getSuffix());
+    void of_ways32767ImportScriptColumnar_createsDefaultPartition() throws Exception {
+        List<String> suffix = sql(StreamedScript.of(ResourceCopier.ways32767ImportScript(CITUS)).getSuffix());
 
-        assertTrue(suffix.contains("SELECT alter_table_set_access_method('ways_32767', 'columnar')"), suffix.toString());
+        assertTrue(suffix.stream().anyMatch(sql -> sql.startsWith("create table ways_32767 USING \"columnar\" as select")), suffix.toString());
     }
 
     @Test
@@ -60,7 +62,7 @@ class StreamedScriptTest {
 
     @Test
     void of_updatableWays32767ImportScript_versionColumnsNotNull() throws Exception {
-        StreamedScript script = StreamedScript.of(ResourceCopier.ways32767ImportScript(false, true));
+        StreamedScript script = StreamedScript.of(ResourceCopier.ways32767ImportScript(DEFAULT, true));
 
         assertTrue(script.getCopySqlByInputPath().get("/input/ways/32767.tsv")
                 .contains("h3_8_regions,h3_3_multi_regions,tags,version,geom_hash) FROM STDIN"));

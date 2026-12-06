@@ -41,8 +41,12 @@ public class CliParameters {
     private Integer spillZstdLevel;
     @Parameter(names = {"-result_in_tsv"}, arity = 1, description = "Save result data in TabSeparatedValue format for PostgreSQL COPY")
     private boolean savePostgresqlTsv = true;
-    @Parameter(names = {"-columnar_storage"}, description = "Use columnar storage in PostgreSql tables for nodes/ways/multipolygon")
+    @Parameter(names = {"-columnar_storage"}, description = "Use Citus columnar storage for nodes, ways and multipolygon partitions")
     private boolean columnarStorage = false;
+    @Parameter(names = {"-pg_table_am"}, description = "PostgreSQL table access method for nodes, ways and multipolygon partitions")
+    private String tableAm;
+    @Parameter(names = {"-pg_table_am_extension"}, description = "Create this extension in the target database before using -pg_table_am")
+    private String tableAmExtension;
     @Parameter(names = {"-osmium_docker"}, arity = 1, description = "Run osmium tool from docker image")
     private boolean invokeDockerCommand = true;
     @Parameter(names = {"-worker_threads"}, description = "Worker threads count for data processing")
@@ -103,6 +107,9 @@ public class CliParameters {
     public boolean isSpillZstdLevelSet() { return spillZstdLevel != null; }
     public boolean isSavePostgresqlTsv() { return savePostgresqlTsv || isLoadPostgresqlJdbc(); }
     public boolean isColumnarStorage() { return columnarStorage; }
+    public TableAccessMethod getTableAccessMethod() {
+        return TableAccessMethod.fromOptions(columnarStorage, tableAm, tableAmExtension);
+    }
     public boolean isInvokeDockerCommand() { return invokeDockerCommand; }
     public int getWorkers() { return workers; }
     public int getScriptCount() { return scriptCount; }
@@ -173,6 +180,8 @@ public class CliParameters {
                 .append("spillZstdLevel", spillZstdLevel)
                 .append("savePostgresqlTsv", savePostgresqlTsv)
                 .append("columnarStorage", columnarStorage)
+                .append("tableAm", tableAm)
+                .append("tableAmExtension", tableAmExtension)
                 .append("invokeDockerCommand", invokeDockerCommand)
                 .append("workers", workers)
                 .append("scriptCount", scriptCount)

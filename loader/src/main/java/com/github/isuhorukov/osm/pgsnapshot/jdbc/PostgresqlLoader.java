@@ -3,6 +3,7 @@ package com.github.isuhorukov.osm.pgsnapshot.jdbc;
 import com.github.isuhorukov.osm.pgsnapshot.CliParameters;
 import com.github.isuhorukov.osm.pgsnapshot.ExternalProcessing;
 import com.github.isuhorukov.osm.pgsnapshot.PipedProcess;
+import com.github.isuhorukov.osm.pgsnapshot.TableAccessMethod;
 import com.github.isuhorukov.osm.pgsnapshot.admin.AdminColumns;
 import com.github.isuhorukov.osm.pgsnapshot.admin.AdminDatabaseFiles;
 import com.github.isuhorukov.osm.pgsnapshot.admin.AdminUnits;
@@ -85,20 +86,20 @@ public final class PostgresqlLoader implements AutoCloseable {
     private void initializeDatabase(List<Partition> partitions, List<TagExtension> tagExtensions)
             throws IOException, SQLException {
         long start = System.currentTimeMillis();
-        boolean columnarStorage = parameters.isColumnarStorage();
+        TableAccessMethod storage = parameters.getTableAccessMethod();
         for (Partition partition : partitions) {
             log.info("partition {}\t[{},{})\testimated weight {}", partition.getId(), partition.getMinRange(),
                     partition.getMaxRange(), partition.getSerializedSize());
         }
         inputFiles.add(STATIC_DIRECTORY + PartitionSplitter.MULTIPOLYGON_TABLES_SQL,
-                PartitionSplitter.multipolygonTablesSql(partitions, columnarStorage));
+                PartitionSplitter.multipolygonTablesSql(partitions, storage));
         inputFiles.addResource(STATIC_DIRECTORY + ResourceCopier.H3_POLY_TSV_GZ, "/" + ResourceCopier.H3_POLY_TSV_GZ);
-        inputFiles.add(STATIC_DIRECTORY + ResourceCopier.MULTIPOLYGON_SQL, ResourceCopier.multipolygonScript(columnarStorage));
+        inputFiles.add(STATIC_DIRECTORY + ResourceCopier.MULTIPOLYGON_SQL, ResourceCopier.multipolygonScript(storage));
         inputFiles.add(STATIC_DIRECTORY + ResourceCopier.MULTIPOLYGON_INSERT_SQL,
                 ResourceCopier.multipolygonInsertScript(adminColumns));
         try (Connection connection = connections.open("init")) {
             PsqlRunner runner = new PsqlRunner(inputFiles);
-            runner.run(connection, ResourceCopier.databaseInitScript(columnarStorage, parameters.isUpdatable(),
+            runner.run(connection, ResourceCopier.databaseInitScript(storage, parameters.isUpdatable(),
                     adminColumns));
             JdbcPostgresqlResources extensionResources = new JdbcPostgresqlResources(inputFiles);
             for (TagExtension tagExtension : tagExtensions) {
@@ -113,7 +114,7 @@ public final class PostgresqlLoader implements AutoCloseable {
 
     private void startWorkers(List<Partition> partitions, Consumer<Throwable> failureListener) throws IOException, SQLException {
         int queueCapacity = queueCapacity(parameters);
-        boolean columnarStorage = parameters.isColumnarStorage();
+        TableAccessMethod storage = parameters.getTableAccessMethod();
         boolean updatable = parameters.isUpdatable();
         List<List<Partition>> partitionsByWorker = PartitionSplitter.balanceBySize(partitions, parameters.getScriptCount());
         long pendingBytesLimit = pendingBytesLimit(partitionsByWorker.size() + 2, Runtime.getRuntime().maxMemory());
@@ -121,9 +122,9 @@ public final class PostgresqlLoader implements AutoCloseable {
             List<PartitionTable> tables = new ArrayList<>();
             for (Partition partition : partitionsByWorker.get(workerIndex)) {
                 tables.add(new PartitionTable(PartitionSplitter.NODES,
-                        PartitionSplitter.nodeColumns(updatable) + adminColumns.copyColumns(), partition, columnarStorage));
+                        PartitionSplitter.nodeColumns(updatable) + adminColumns.copyColumns(), partition, storage));
                 tables.add(new PartitionTable(PartitionSplitter.WAYS,
-                        PartitionSplitter.wayColumns(updatable) + adminColumns.copyColumns(), partition, columnarStorage));
+                        PartitionSplitter.wayColumns(updatable) + adminColumns.copyColumns(), partition, storage));
             }
             String name = "copy-partitions-" + workerIndex;
             PartitionCopyWorker worker = new PartitionCopyWorker(name, connections.open(name), queueCapacity,
@@ -135,7 +136,7 @@ public final class PostgresqlLoader implements AutoCloseable {
         }
         addScriptWorker("copy-relations", ResourceCopier.relationsImportScript(updatable),
                 queueCapacity, pendingBytesLimit, failureListener);
-        addScriptWorker("copy-ways-32767", ResourceCopier.ways32767ImportScript(columnarStorage, updatable, adminColumns),
+        addScriptWorker("copy-ways-32767", ResourceCopier.ways32767ImportScript(storage, updatable, adminColumns),
                 queueCapacity, pendingBytesLimit, failureListener);
         for (CopyWorker worker : workers) {
             worker.start();
