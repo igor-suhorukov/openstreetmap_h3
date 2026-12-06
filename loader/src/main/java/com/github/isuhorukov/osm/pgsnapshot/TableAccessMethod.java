@@ -6,7 +6,6 @@ import java.util.regex.Pattern;
 /** Storage for the physical nodes, ways and multipolygon partitions. */
 public final class TableAccessMethod {
     public static final TableAccessMethod DEFAULT = new TableAccessMethod(null, null);
-    public static final TableAccessMethod CITUS = new TableAccessMethod("columnar", "citus");
 
     private static final Pattern IDENTIFIER = Pattern.compile("[\\p{L}_][\\p{L}\\p{N}_$-]*");
     private final String name;
@@ -17,15 +16,12 @@ public final class TableAccessMethod {
         this.extension = extension;
     }
 
-    public static TableAccessMethod fromOptions(boolean columnarStorage, String name, String extension) {
-        if (columnarStorage && (name != null || extension != null)) {
-            throw new IllegalArgumentException("-columnar_storage can't be combined with -pg_table_am or -pg_table_am_extension");
-        }
+    public static TableAccessMethod fromOptions(String name, String extension) {
         if (name == null) {
             if (extension != null) {
                 throw new IllegalArgumentException("-pg_table_am_extension requires -pg_table_am");
             }
-            return columnarStorage ? CITUS : DEFAULT;
+            return DEFAULT;
         }
         validateName("-pg_table_am", name);
         if (extension != null) {
@@ -45,17 +41,10 @@ public final class TableAccessMethod {
     }
 
     public String extensionSql() {
-        if (this == CITUS) {
-            return "CREATE EXTENSION citus;\nALTER SYSTEM SET columnar.compression TO 'none';\nSELECT pg_reload_conf();";
-        }
         return extension == null ? "" : "CREATE EXTENSION IF NOT EXISTS \"" + extension + "\";";
     }
 
     public boolean copyFreeze() {
         return name == null || "heap".equals(name);
-    }
-
-    public boolean isCitusColumnar() {
-        return "citus".equals(extension) && "columnar".equals(name);
     }
 }

@@ -1,12 +1,12 @@
 package com.github.isuhorukov.osm.pgsnapshot.jdbc;
 
+import com.github.isuhorukov.osm.pgsnapshot.TableAccessMethod;
 import com.github.isuhorukov.osm.pgsnapshot.output.ResourceCopier;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
 import java.util.stream.Collectors;
 
-import static com.github.isuhorukov.osm.pgsnapshot.TableAccessMethod.CITUS;
 import static com.github.isuhorukov.osm.pgsnapshot.TableAccessMethod.DEFAULT;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -44,10 +44,11 @@ class StreamedScriptTest {
     }
 
     @Test
-    void of_ways32767ImportScriptColumnar_createsDefaultPartition() throws Exception {
-        List<String> suffix = sql(StreamedScript.of(ResourceCopier.ways32767ImportScript(CITUS)).getSuffix());
+    void of_ways32767ImportScript_customMethodCreatesDefaultPartition() throws Exception {
+        TableAccessMethod storage = TableAccessMethod.fromOptions("vexec_parquet", null);
+        List<String> suffix = sql(StreamedScript.of(ResourceCopier.ways32767ImportScript(storage)).getSuffix());
 
-        assertTrue(suffix.stream().anyMatch(sql -> sql.startsWith("create table ways_32767 USING \"columnar\" as select")), suffix.toString());
+        assertTrue(suffix.stream().anyMatch(sql -> sql.startsWith("create table ways_32767 USING \"vexec_parquet\" as select")), suffix.toString());
     }
 
     @Test

@@ -1,18 +1,19 @@
 package com.github.isuhorukov.osm.pgsnapshot.output;
 
+import com.github.isuhorukov.osm.pgsnapshot.TableAccessMethod;
 import com.github.isuhorukov.osm.pgsnapshot.model.statistics.BlockStat;
 import com.github.isuhorukov.osm.pgsnapshot.model.statistics.Stat;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.io.File;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
-import static com.github.isuhorukov.osm.pgsnapshot.TableAccessMethod.CITUS;
 import static com.github.isuhorukov.osm.pgsnapshot.TableAccessMethod.DEFAULT;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -156,15 +157,17 @@ class PartitioningScriptWriterTest {
     }
 
     @Test
-    void savePartitioningScripts_columnar_scriptContainsColumnarKeyword() {
+    void savePartitioningScripts_customMethod_appliedToPartitions() throws Exception {
         File resultDir = prepareResultDir();
 
         Map<Short, Stat> wayStat = new HashMap<>();
         wayStat.put((short) 100, singleStat((short) 100));
         BlockStat wayBlock = blockWithWays(0L, wayStat);
 
-        assertDoesNotThrow(() -> PartitioningScriptWriter.savePartitioningScripts(
-                resultDir, 1, 0.48, List.of(wayBlock), CITUS));
+        TableAccessMethod storage = TableAccessMethod.fromOptions("vexec_parquet", null);
+        PartitioningScriptWriter.savePartitioningScripts(resultDir, 1, 0.48, List.of(wayBlock), storage);
+        assertTrue(Files.readString(tempDir.resolve("sql/ways_import_000.sql")).contains("USING \"vexec_parquet\";"));
+        assertTrue(Files.readString(tempDir.resolve("static/multipolygon_tables.sql")).contains("USING \"vexec_parquet\";"));
     }
 
     @Test

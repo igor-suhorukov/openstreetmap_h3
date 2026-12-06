@@ -1,5 +1,6 @@
 package com.github.isuhorukov.osm.pgsnapshot.util;
 
+import com.github.isuhorukov.osm.pgsnapshot.TableAccessMethod;
 import com.github.isuhorukov.osm.pgsnapshot.model.Partition;
 import com.github.isuhorukov.osm.pgsnapshot.output.ResultLayout;
 import org.junit.jupiter.api.Test;
@@ -12,7 +13,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.stream.Collectors;
 
-import static com.github.isuhorukov.osm.pgsnapshot.TableAccessMethod.CITUS;
 import static com.github.isuhorukov.osm.pgsnapshot.TableAccessMethod.DEFAULT;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -84,14 +84,15 @@ class PartitionSplitterTest {
     }
 
     @Test
-    void createNodesScript_columnar_withoutFreeze() throws Exception {
+    void createNodesScript_customMethod_withoutFreeze() throws Exception {
         File resultDir = tempDir.toFile();
         ResultLayout.prepareResultDirectories(resultDir, true, false);
 
-        PartitionSplitter.createNodesScript(resultDir, 1, List.of(partition(0, 10, (short) 1)), CITUS);
+        TableAccessMethod storage = TableAccessMethod.fromOptions("vexec_parquet", null);
+        PartitionSplitter.createNodesScript(resultDir, 1, List.of(partition(0, 10, (short) 1)), storage);
 
         String script = Files.readString(new File(resultDir, "sql/nodes_import_000.sql").toPath());
-        assertTrue(script.contains("(like nodes) USING \"columnar\";"), script);
+        assertTrue(script.contains("(like nodes) USING \"vexec_parquet\";"), script);
         assertTrue(script.contains("NULL '\\N' CSV;"), script);
         assertFalse(script.contains("FREEZE"), script);
         assertTrue(script.contains("ANALYZE \"nodes_000\";"), script);

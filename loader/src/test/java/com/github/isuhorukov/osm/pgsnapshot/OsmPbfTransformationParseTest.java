@@ -94,16 +94,10 @@ class OsmPbfTransformationParseTest {
 
     @Test
     void run_incompatibleUpdateOptions_invalidArgumentsExitCode() throws Exception {
-        String url = "jdbc:postgresql://localhost:5432/osmworld";
-        StringBuilder columnar = new StringBuilder();
         StringBuilder updateWithoutJdbc = new StringBuilder();
         StringBuilder updateWithArrow = new StringBuilder();
         StringBuilder updateStatisticsOnly = new StringBuilder();
 
-        assertEquals(OsmPbfTransformation.INVALID_ARGUMENTS_EXIT_CODE,
-                run(columnar, "-source_pbf", "a.osm.pbf", "-updatable", "-columnar_storage"));
-        assertEquals(OsmPbfTransformation.INVALID_ARGUMENTS_EXIT_CODE,
-                run(new StringBuilder(), "-source_pbf", "a.osm.pbf", "-update", "-pg_jdbc_url", url, "-columnar_storage"));
         assertEquals(OsmPbfTransformation.INVALID_ARGUMENTS_EXIT_CODE,
                 run(updateWithoutJdbc, "-source_pbf", "a.osm.pbf", "-update"));
         assertEquals(OsmPbfTransformation.INVALID_ARGUMENTS_EXIT_CODE,
@@ -112,7 +106,6 @@ class OsmPbfTransformationParseTest {
         assertEquals(OsmPbfTransformation.INVALID_ARGUMENTS_EXIT_CODE,
                 run(updateStatisticsOnly, "-source_pbf", "a.osm.pbf", "-update", "-collect_only_statistics"));
 
-        assertTrue(columnar.toString().contains("can't be combined with -columnar_storage"), columnar.toString());
         assertTrue(updateWithoutJdbc.toString().contains("-update requires -pg_jdbc_url"), updateWithoutJdbc.toString());
         assertTrue(updateWithArrow.toString().contains("-update requires -pg_jdbc_url"), updateWithArrow.toString());
         assertTrue(updateStatisticsOnly.toString().contains("-update requires -pg_jdbc_url"), updateStatisticsOnly.toString());
@@ -193,11 +186,8 @@ class OsmPbfTransformationParseTest {
         assertTrue(parse("-pg_table_am", "heap").getTableAccessMethod().copyFreeze());
         assertEquals("", parse("-pg_table_am", "custom").getTableAccessMethod().extensionSql());
         assertNotNull(OsmPbfTransformation.optionsError(parse("-pg_table_am_extension", "provider")));
-        assertNotNull(OsmPbfTransformation.optionsError(parse("-columnar_storage", "-pg_table_am", "custom")));
         assertNotNull(OsmPbfTransformation.optionsError(parse("-pg_table_am", "heap; SELECT 1")));
         assertNotNull(OsmPbfTransformation.optionsError(parse("-pg_table_am", "custom", "-pg_table_am_extension", "a.b")));
-        assertNotNull(OsmPbfTransformation.optionsError(parse("-updatable", "-pg_table_am", "columnar",
-                "-pg_table_am_extension", "citus")));
         assertNotNull(OsmPbfTransformation.optionsError(parse("-update", "-pg_jdbc_url", "jdbc:postgresql:osm",
                 "-pg_table_am", "custom")));
     }

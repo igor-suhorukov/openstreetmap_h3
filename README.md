@@ -1,5 +1,5 @@
 # openstreetmap_h3
-OSM planet dump high performance data loader. Transform OpenStreetMap World/Region PBF dump into partitioned by [H3 regions](https://h3geo.org) PostGIS pgsnapshot (lossless) OSM schema representation and/or into ArrowIPC/Parquet dumps [with schema](https://github.com/igor-suhorukov/openstreetmap_h3/tree/master/src/main/resources/schema). Use `-pg_table_am` to select the PostgreSQL table access method for spatial partitions, for example `vexec_parquet`. The existing `-columnar_storage` option selects Citus columnar storage.
+OSM planet dump high performance data loader. Transform OpenStreetMap World/Region PBF dump into partitioned by [H3 regions](https://h3geo.org) PostGIS pgsnapshot (lossless) OSM schema representation and/or into ArrowIPC/Parquet dumps [with schema](https://github.com/igor-suhorukov/openstreetmap_h3/tree/master/src/main/resources/schema). Use `-pg_table_am` to select the PostgreSQL table access method for spatial partitions, for example `vexec_parquet`.
 
 More details in [blog posts](https://habr.com/en/post/717408)...
 
@@ -80,9 +80,6 @@ Usage: <main class> [options]
       Source path for OpenStreetMap data in PBF format
     -collect_only_statistics
       Collect only statistics from data - partition distribution
-      Default: false
-    -columnar_storage
-      Use Citus columnar storage for nodes, ways and multipolygon partitions
       Default: false
     -data_partition_ratio
       Filling ratio from maximum size of partition. This parameter change 
@@ -890,8 +887,7 @@ How `-update` works:
 6. `VACUUM` runs on the changed tables, with `ANALYZE` where at least 10% of the rows changed.
 
 The update exits with code 3 when it is refused and with code 2 for invalid options: `-update` needs `-pg_jdbc_url`
-and can't be combined with `-arrow_format` or `-collect_only_statistics`; `-updatable` and `-update` can't be combined
-with `-columnar_storage`, because Citus columnar tables don't support `UPDATE` and `DELETE`. The source must be a full
+and can't be combined with `-arrow_format` or `-collect_only_statistics`. The source must be a full
 PBF with object versions (not OSC diffs); `osm_file_*` and `osm_stat_*` keep describing the initial load. Derived tables
 such as the ones of `h3_indexes.sql` are not updated. After a large delta the tables keep the space of deleted rows
 for later inserts, and an update of a large delta is not faster than a full load: the gain is that the database and

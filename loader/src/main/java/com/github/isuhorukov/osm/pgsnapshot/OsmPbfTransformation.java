@@ -176,9 +176,6 @@ public class OsmPbfTransformation {
         } catch (IllegalArgumentException e) {
             return e.getMessage();
         }
-        if (parameters.isUpdatable() && storage.isCitusColumnar()) {
-            return "-updatable and -update can't be combined with -columnar_storage or Citus columnar tables: incremental updates require row changes";
-        }
         if (parameters.isUpdate() && storage != TableAccessMethod.DEFAULT) {
             return "-pg_table_am applies only to the initial load. -update uses the existing tables";
         }

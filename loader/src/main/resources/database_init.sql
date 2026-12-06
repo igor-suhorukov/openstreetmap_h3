@@ -18,7 +18,6 @@ create database osmworld encoding 'UTF-8';
 CREATE EXTENSION IF NOT EXISTS postgis;
 CREATE EXTENSION IF NOT EXISTS hstore;
 ${table_am_extension}
--- https://github.com/citusdata/citus/blob/main/src/backend/columnar/README.md
 BEGIN;
 
 CREATE TABLE nodes (
@@ -59,7 +58,6 @@ CREATE TABLE relation_members (
     member_type character(1) NOT NULL,
     member_role text
 );
---todo ${substitute_columnar}
 
 CREATE TABLE multipolygon(
     h3_3 smallint NOT NULL,

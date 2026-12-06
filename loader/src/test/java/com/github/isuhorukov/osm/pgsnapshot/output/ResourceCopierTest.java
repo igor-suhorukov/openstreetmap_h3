@@ -11,11 +11,12 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 
-import static com.github.isuhorukov.osm.pgsnapshot.TableAccessMethod.CITUS;
 import static com.github.isuhorukov.osm.pgsnapshot.TableAccessMethod.DEFAULT;
 import static org.junit.jupiter.api.Assertions.*;
 
 class ResourceCopierTest {
+
+    private static final TableAccessMethod PARQUET = TableAccessMethod.fromOptions("vexec_parquet", "vexec_parquet");
 
     @TempDir
     Path tempDir;
@@ -46,26 +47,23 @@ class ResourceCopierTest {
     }
 
     @Test
-    void copyResources_nonColumnar_substituteIsEmpty() throws IOException {
+    void copyResources_default_hasNoExplicitTableAccessMethod() throws IOException {
         File resultDir = prepareStaticDir();
 
         ResourceCopier.copyResources(resultDir, DEFAULT);
 
         File staticDir = new File(resultDir, ResultLayout.STATIC_DIR);
         String dbInit = Files.readString(new File(staticDir, "database_init.sql").toPath());
-        assertFalse(dbInit.contains("CREATE EXTENSION citus;"),
-                "non-columnar init should not contain citus extension");
         assertFalse(dbInit.contains("${table_am_extension}"),
                 "placeholder should be replaced");
 
         String multipolygon = Files.readString(new File(staticDir, "multipolygon.sql").toPath());
-        assertFalse(multipolygon.contains("USING \"columnar\""));
+        assertFalse(multipolygon.contains("DEFAULT USING"));
         assertFalse(multipolygon.contains("${table_am}"));
         assertTrue(multipolygon.contains("\nCREATE UNIQUE INDEX idx_multipolygon_id_h3_3 ON multipolygon using btree(id,h3_3);\n"),
                 multipolygon);
 
         String afterInit = Files.readString(new File(staticDir, "database_after_init.sql").toPath());
-        assertFalse(afterInit.contains("columnar"));
         assertFalse(afterInit.contains("${table_am}"));
     }
 
@@ -87,22 +85,21 @@ class ResourceCopierTest {
     }
 
     @Test
-    void copyResources_columnar_substituteContainsCitusAndColumnar() throws IOException {
+    void copyResources_customMethod_createsExtensionAndPartitions() throws IOException {
         File resultDir = prepareStaticDir();
 
-        ResourceCopier.copyResources(resultDir, CITUS);
+        ResourceCopier.copyResources(resultDir, PARQUET);
 
         File staticDir = new File(resultDir, ResultLayout.STATIC_DIR);
         String dbInit = Files.readString(new File(staticDir, "database_init.sql").toPath());
-        assertTrue(dbInit.contains("CREATE EXTENSION citus;"));
+        assertTrue(dbInit.contains("CREATE EXTENSION IF NOT EXISTS \"vexec_parquet\";"));
         assertFalse(dbInit.contains("${table_am_extension}"));
 
         String multipolygon = Files.readString(new File(staticDir, "multipolygon.sql").toPath());
-        assertTrue(multipolygon.contains("USING \"columnar\""));
+        assertTrue(multipolygon.contains("USING \"vexec_parquet\""));
         assertFalse(multipolygon.contains("${table_am}"));
 
         String afterInit = Files.readString(new File(staticDir, "database_after_init.sql").toPath());
-        assertFalse(afterInit.contains("alter_table_set_access_method"));
         assertFalse(afterInit.contains("${table_am}"));
     }
 
@@ -114,15 +111,13 @@ class ResourceCopierTest {
 
     @Test
     void customTableAccessMethodAndProviderHaveIndependentNames() throws IOException {
-        TableAccessMethod storage = TableAccessMethod.fromOptions(false, "custom_am", "provider-ext");
+        TableAccessMethod storage = TableAccessMethod.fromOptions("custom_am", "provider-ext");
         String init = ResourceCopier.databaseInitScript(storage);
         assertTrue(init.contains("CREATE EXTENSION IF NOT EXISTS \"provider-ext\";"));
-        assertFalse(init.contains("columnar.compression"));
         assertFalse(storage.copyFreeze());
         assertTrue(ResourceCopier.multipolygonScript(storage).contains("DEFAULT USING \"custom_am\";"));
         String ways = ResourceCopier.ways32767ImportScript(storage);
         assertTrue(ways.contains("create table ways_32767 USING \"custom_am\" as select"));
-        assertFalse(ways.contains("alter_table_set_access_method"));
     }
 
     @Test
@@ -139,7 +134,6 @@ class ResourceCopierTest {
         assertTrue(ways32767.contains("create table ways_32767 as select"));
         assertFalse(ways32767.contains("ATTACH PARTITION"));
         assertFalse(ways32767.contains("${table_am}"));
-        assertFalse(ways32767.contains("alter_table_set_access_method"));
 
         File sqlFinalizeDir = new File(resultDir, ResultLayout.SQL_FINALIZE_DIR);
         String waysDefault = Files.readString(new File(sqlFinalizeDir, "ways_default_partition.sql").toPath());
@@ -154,14 +148,14 @@ class ResourceCopierTest {
     }
 
     @Test
-    void copyImportScripts_columnar_createsDefaultWaysPartition() throws IOException {
+    void copyImportScripts_customMethod_createsDefaultWaysPartition() throws IOException {
         File resultDir = prepareImportDirs();
 
-        ResourceCopier.copyImportScripts(resultDir, CITUS);
+        ResourceCopier.copyImportScripts(resultDir, PARQUET);
 
         String ways32767 = Files.readString(
                 new File(new File(resultDir, ResultLayout.SQL_DIR), "ways_32767_import.sql").toPath());
-        assertTrue(ways32767.contains("create table ways_32767 USING \"columnar\" as select"));
+        assertTrue(ways32767.contains("create table ways_32767 USING \"vexec_parquet\" as select"));
     }
 
     @Test
@@ -187,7 +181,7 @@ class ResourceCopierTest {
         assertEquals("4c88c2c2f57396ccf0609e3eefb59708", md5(resultDir, "static/multipolygon.sql"));
         assertEquals("5259dbea7e04b6e7b47838f913475e22", md5(resultDir, "static/multipolygon_insert.sql"));
         assertEquals("680d35581dc024ff1006b22067a96c89", md5(resultDir, "static/h3_poly.tsv.gz"));
-        assertEquals("a54e2b744ad1ebf7dd3eeea65f4022d1", md5(resultDir, "static/database_init.sql"));
+        assertEquals("985e22fd94c9e676ad3cc933aedcb93e", md5(resultDir, "static/database_init.sql"));
         assertEquals("5f2ffc1ccbdd46fe8869b4012a5828a9", md5(resultDir, "static/database_after_init.sql"));
         assertEquals("70453ad3f7f0a5c34b5b628a8ce4509d", md5(resultDir, "sql/ways_32767_import.sql"));
         assertEquals("b01daaf3a801bd3e7fb1dac67c3a4294", md5(resultDir, "sql/relations_import.sql"));
@@ -200,14 +194,14 @@ class ResourceCopierTest {
     void scripts_sameTextAsCopiedFiles() throws Exception {
         File resultDir = prepareImportDirs();
         ResourceCopier.copyOsmiumSettings(resultDir);
-        ResourceCopier.copyResources(resultDir, CITUS);
-        ResourceCopier.copyImportScripts(resultDir, CITUS);
+        ResourceCopier.copyResources(resultDir, PARQUET);
+        ResourceCopier.copyImportScripts(resultDir, PARQUET);
 
         Path result = resultDir.toPath();
-        assertEquals(ResourceCopier.databaseInitScript(CITUS), Files.readString(result.resolve("static/database_init.sql")));
-        assertEquals(ResourceCopier.multipolygonScript(CITUS), Files.readString(result.resolve("static/multipolygon.sql")));
+        assertEquals(ResourceCopier.databaseInitScript(PARQUET), Files.readString(result.resolve("static/database_init.sql")));
+        assertEquals(ResourceCopier.multipolygonScript(PARQUET), Files.readString(result.resolve("static/multipolygon.sql")));
         assertEquals(ResourceCopier.multipolygonInsertScript(), Files.readString(result.resolve("static/multipolygon_insert.sql")));
-        assertEquals(ResourceCopier.ways32767ImportScript(CITUS), Files.readString(result.resolve("sql/ways_32767_import.sql")));
+        assertEquals(ResourceCopier.ways32767ImportScript(PARQUET), Files.readString(result.resolve("sql/ways_32767_import.sql")));
         assertEquals(ResourceCopier.relationsImportScript(false), Files.readString(result.resolve("sql/relations_import.sql")));
         assertArrayEquals(ResourceCopier.resourceBytes("/osmium_export.json"), Files.readAllBytes(result.resolve("static/osmium_export.json")));
     }

@@ -12,8 +12,8 @@ class CliParametersTest {
         CliParameters parameters = new CliParameters();
         JCommander.newBuilder().addObject(parameters).build().parse("-source_pbf", "a.osm.pbf", "-scale_approx_calc",
                 "-collect_only_statistics", "-skip_buildings", "-skip_highway", "-preserve_all_nodes",
-                "-arrow_format", "PARQUET", "-geoparquet_version", "BOTH", "-result_in_tsv", "false", "-columnar_storage",
-                "-osmium_docker", "false",
+                "-arrow_format", "PARQUET", "-geoparquet_version", "BOTH", "-result_in_tsv", "false",
+                "-pg_table_am", "vexec_parquet", "-osmium_docker", "false",
                 "-worker_threads", "3", "-pg_script_count", "5", "-data_partition_ratio", "0.5",
                 "-parallel_multipolygon_export", "false");
 
@@ -28,7 +28,7 @@ class CliParametersTest {
         assertTrue(parameters.isGeoParquetVersionSet());
         assertTrue(parameters.isSaveArrow());
         assertFalse(parameters.isSavePostgresqlTsv());
-        assertTrue(parameters.isColumnarStorage());
+        assertEquals("USING \"vexec_parquet\"", parameters.getTableAccessMethod().usingClause());
         assertFalse(parameters.isInvokeDockerCommand());
         assertEquals(3, parameters.getWorkers());
         assertEquals(5, parameters.getScriptCount());
