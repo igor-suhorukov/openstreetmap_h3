@@ -2,6 +2,7 @@ package com.github.isuhorukov.osm.pgsnapshot.jdbc;
 
 import com.github.isuhorukov.osm.pgsnapshot.CliParameters;
 import com.github.isuhorukov.osm.pgsnapshot.ExternalProcessing;
+import com.github.isuhorukov.osm.pgsnapshot.PbfSource;
 import com.github.isuhorukov.osm.pgsnapshot.PipedProcess;
 import com.github.isuhorukov.osm.pgsnapshot.TableAccessMethod;
 import com.github.isuhorukov.osm.pgsnapshot.admin.AdminColumns;
@@ -16,12 +17,10 @@ import com.github.isuhorukov.osm.pgsnapshot.output.ResourceCopier;
 import com.github.isuhorukov.osm.pgsnapshot.output.ResultLayout;
 import com.github.isuhorukov.osm.pgsnapshot.output.StatisticsWriter;
 import com.github.isuhorukov.osm.pgsnapshot.pipeline.MultipolygonTags;
-import com.github.isuhorukov.osm.pgsnapshot.util.PartitionEstimator;
 import com.github.isuhorukov.osm.pgsnapshot.util.PartitionSplitter;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import java.io.File;
 import java.io.IOException;
 import java.sql.Connection;
 import java.sql.SQLException;
@@ -65,13 +64,12 @@ public final class PostgresqlLoader implements AutoCloseable {
         this.adminColumns = adminUnits != null ? adminUnits.getColumns() : AdminColumns.NONE;
     }
 
-    public static PostgresqlLoader start(CliParameters parameters, File sourcePbfFile, List<TagExtension> tagExtensions,
+    public static PostgresqlLoader start(CliParameters parameters, PbfSource sourcePbf, List<TagExtension> tagExtensions,
                                          MultipolygonTags multipolygonTags, AdminUnits adminUnits,
                                          Consumer<Throwable> failureListener) throws IOException, SQLException {
         OpenedConnections connections = new OpenedConnections(
                 new PostgresqlConnections(parameters.getPostgresqlJdbcUrl(), System.getenv()));
-        List<Partition> partitions = PartitionEstimator.estimatePartitions(sourcePbfFile,
-                parameters.getThresholdPercentFromMaxPartition());
+        List<Partition> partitions = sourcePbf.partitions(parameters.getThresholdPercentFromMaxPartition());
         PostgresqlLoader loader = new PostgresqlLoader(parameters, connections, multipolygonTags, adminUnits);
         try {
             loader.initializeDatabase(partitions, tagExtensions);
@@ -167,11 +165,11 @@ public final class PostgresqlLoader implements AutoCloseable {
         return new PgCopyBlockWriter(targets, maxBlocksInFlight, failureListener);
     }
 
-    public long copyMultipolygons(ExternalProcessing externalProcessing, File sourcePbfFile)
+    public long copyMultipolygons(ExternalProcessing externalProcessing, PbfSource sourcePbf)
             throws IOException, InterruptedException {
         long start = System.currentTimeMillis();
         try (Connection connection = connections.open("copy-multipolygons");
-             PipedProcess export = externalProcessing.startMultipolygonExport(sourcePbfFile)) {
+             PipedProcess export = externalProcessing.startMultipolygonExport(sourcePbf)) {
             multipolygonExport.set(export);
             if (multipolygonExportCancelled) {
                 throw new InterruptedException("multipolygon export cancelled");

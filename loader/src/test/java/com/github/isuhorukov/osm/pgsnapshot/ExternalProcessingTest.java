@@ -45,7 +45,7 @@ class ExternalProcessingTest {
     void addLocationsToWaysCommand_localOsmium_writesEnrichedPbfToStdout() {
         File sourcePbf = new File(tempDir.toFile(), "test.osm.pbf");
 
-        List<String> command = new ExternalProcessing(false).addLocationsToWaysCommand(sourcePbf, false);
+        List<String> command = new ExternalProcessing(false).addLocationsToWaysCommand(PbfSource.local(sourcePbf), false);
 
         assertEquals(List.of("/usr/bin/osmium", "add-locations-to-ways", "test.osm.pbf", "-v",
                 "--output-format", "pbf,pbf_compression=none", "--keep-member-nodes",
@@ -56,7 +56,7 @@ class ExternalProcessingTest {
     void addLocationsToWaysCommand_preserveAllNodes_keepsUntaggedNodes() {
         File sourcePbf = new File(tempDir.toFile(), "test.osm.pbf");
 
-        List<String> command = new ExternalProcessing(false).addLocationsToWaysCommand(sourcePbf, true);
+        List<String> command = new ExternalProcessing(false).addLocationsToWaysCommand(PbfSource.local(sourcePbf), true);
 
         assertTrue(command.contains("--keep-untagged-nodes"));
         assertFalse(command.contains("--keep-member-nodes"));
@@ -67,7 +67,7 @@ class ExternalProcessingTest {
         File sourcePbf = new File(tempDir.toFile(), "test.osm.pbf");
         String basePath = tempDir.toFile().getPath();
 
-        List<String> command = new ExternalProcessing(true).addLocationsToWaysCommand(sourcePbf, false);
+        List<String> command = new ExternalProcessing(true).addLocationsToWaysCommand(PbfSource.local(sourcePbf), false);
 
         assertEquals(List.of("docker", "run", "--rm", "--log-driver", "none", "-w", basePath,
                 "-v", basePath + ":" + basePath, "mschilde/osmium-tool", "/usr/bin/osmium"), command.subList(0, 11));
@@ -78,7 +78,7 @@ class ExternalProcessingTest {
     void multipolygonExportCommand_localOsmium_configFromStdinPolygonsToStdout() {
         File sourcePbf = new File(tempDir.toFile(), "test.osm.pbf");
 
-        List<String> command = new ExternalProcessing(false).multipolygonExportCommand(sourcePbf);
+        List<String> command = new ExternalProcessing(false).multipolygonExportCommand(PbfSource.local(sourcePbf));
 
         assertEquals(List.of("/usr/bin/osmium", "export", "-e", "--config=/dev/stdin", "-i", "sparse_mem_array",
                 "--geometry-types", "polygon", "-v", "-f", "pg", "-x", "tags_type=hstore", "test.osm.pbf",
@@ -90,7 +90,7 @@ class ExternalProcessingTest {
         File sourcePbf = new File(tempDir.toFile(), "test.osm.pbf");
         String basePath = tempDir.toFile().getPath();
 
-        List<String> command = new ExternalProcessing(true).multipolygonExportCommand(sourcePbf);
+        List<String> command = new ExternalProcessing(true).multipolygonExportCommand(PbfSource.local(sourcePbf));
 
         assertEquals(List.of("docker", "run", "-i", "--rm", "--log-driver", "none", "-w", basePath,
                 "-v", basePath + ":" + basePath, "mschilde/osmium-tool", "/usr/bin/osmium", "export"),
@@ -102,7 +102,7 @@ class ExternalProcessingTest {
         File sourcePbf = new File(tempDir.toFile(), "test.osm.pbf");
         File output = new File(tempDir.toFile(), "subset/relations.osm.pbf");
 
-        List<String> command = new ExternalProcessing(false).extractRelationsCommand(sourcePbf, output);
+        List<String> command = new ExternalProcessing(false).extractRelationsCommand(PbfSource.local(sourcePbf), output);
 
         assertEquals(List.of("/usr/bin/osmium", "getid", "-r", "--overwrite", "-i", "-", "-v", "-f", "pbf",
                 sourcePbf.getAbsolutePath(), "-o", output.getAbsolutePath()), command);
@@ -115,7 +115,7 @@ class ExternalProcessingTest {
         String basePath = tempDir.toFile().getAbsolutePath();
         String outputPath = output.getParentFile().getAbsolutePath();
 
-        List<String> command = new ExternalProcessing(true).extractRelationsCommand(sourcePbf, output);
+        List<String> command = new ExternalProcessing(true).extractRelationsCommand(PbfSource.local(sourcePbf), output);
 
         assertEquals(List.of("docker", "run", "-i", "--rm", "--log-driver", "none", "-w", basePath,
                 "-v", basePath + ":" + basePath, "-v", outputPath + ":" + outputPath, "mschilde/osmium-tool",
@@ -127,7 +127,7 @@ class ExternalProcessingTest {
         File sourcePbf = new File(tempDir.toFile(), "test.osm.pbf");
         File output = new File(tempDir.toFile(), "relations.osm.pbf");
 
-        List<String> command = new ExternalProcessing(true).extractRelationsCommand(sourcePbf, output);
+        List<String> command = new ExternalProcessing(true).extractRelationsCommand(PbfSource.local(sourcePbf), output);
 
         String mount = tempDir.toFile().getAbsolutePath() + ":" + tempDir.toFile().getAbsolutePath();
         assertEquals(1, command.stream().filter(mount::equals).count());
@@ -142,7 +142,7 @@ class ExternalProcessingTest {
         }
         File output = new File(tempDir.toFile(), "relations.osm.pbf");
 
-        new ExternalProcessing(false).extractRelations(sourceOsm, List.of(201L, 999L), output);
+        new ExternalProcessing(false).extractRelations(PbfSource.local(sourceOsm), List.of(201L, 999L), output);
 
         assertTrue(output.length() > 0);
     }
@@ -234,7 +234,7 @@ class ExternalProcessingTest {
 
         assertEquals(List.of("/usr/bin/osmium", "tags-filter", sourcePbf.getAbsolutePath(), "r/boundary=administrative",
                 "--overwrite", "-v", "-f", "pbf", "-o", adminPbf.getAbsolutePath()),
-                externalProcessing.adminBoundariesCommand(sourcePbf, adminPbf));
+                externalProcessing.adminBoundariesCommand(PbfSource.local(sourcePbf), adminPbf));
         assertEquals(List.of("/usr/bin/osmium", "cat", adminPbf.getAbsolutePath(), "-t", "relation", "-f", "opl",
                 "-o", "-"), externalProcessing.relationsOplCommand(adminPbf));
     }
@@ -245,7 +245,7 @@ class ExternalProcessingTest {
         File adminPbf = new File(tempDir.toFile(), "prepass/admin.osm.pbf");
         String prepass = adminPbf.getAbsoluteFile().getParent();
 
-        List<String> command = new ExternalProcessing(true).adminBoundariesCommand(sourcePbf, adminPbf);
+        List<String> command = new ExternalProcessing(true).adminBoundariesCommand(PbfSource.local(sourcePbf), adminPbf);
 
         assertTrue(command.containsAll(List.of("-v", prepass + ":" + prepass)), command.toString());
         assertEquals("tags-filter", command.get(command.indexOf("/usr/bin/osmium") + 1));

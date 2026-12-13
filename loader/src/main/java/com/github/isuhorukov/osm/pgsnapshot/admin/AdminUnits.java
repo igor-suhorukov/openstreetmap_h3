@@ -2,6 +2,7 @@ package com.github.isuhorukov.osm.pgsnapshot.admin;
 
 import com.github.isuhorukov.osm.pgsnapshot.CliParameters;
 import com.github.isuhorukov.osm.pgsnapshot.ExternalProcessing;
+import com.github.isuhorukov.osm.pgsnapshot.PbfSource;
 import com.github.isuhorukov.osm.pgsnapshot.PipedProcess;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -39,22 +40,22 @@ public final class AdminUnits {
     }
 
     public static AdminUnits prepare(CliParameters parameters, ExternalProcessing externalProcessing,
-                                     File sourcePbfFile) throws IOException, InterruptedException {
+                                     PbfSource sourcePbf) throws IOException, InterruptedException {
         AdminOptions options = options(parameters);
         long start = System.currentTimeMillis();
         MessageDigest relationsDigest = digest();
         MessageDigest polygonsDigest = digest();
         AdminSource source;
-        Path prepass = Files.createTempDirectory(sourcePbfFile.getAbsoluteFile().getParentFile().toPath(),
+        Path prepass = Files.createTempDirectory(sourcePbf.path().getParentFile().toPath(),
                 "admin_units_prepass");
         File adminPbf = prepass.resolve(ADMIN_PBF).toFile();
         try {
-            externalProcessing.extractAdminBoundaries(sourcePbfFile, adminPbf);
+            externalProcessing.extractAdminBoundaries(sourcePbf, adminPbf);
             try (PipedProcess relations = externalProcessing.startRelationsOpl(adminPbf)) {
                 source = AdminSource.readRelations(relations.getInputStream(), relationsDigest);
                 relations.waitForSuccess();
             }
-            try (PipedProcess polygons = externalProcessing.startMultipolygonExport(adminPbf)) {
+            try (PipedProcess polygons = externalProcessing.startMultipolygonExport(PbfSource.local(adminPbf))) {
                 source.readPolygons(polygons.getInputStream(), polygonsDigest);
                 polygons.waitForSuccess();
             }

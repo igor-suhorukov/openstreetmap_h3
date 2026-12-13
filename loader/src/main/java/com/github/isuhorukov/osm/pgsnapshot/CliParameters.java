@@ -15,7 +15,8 @@ public class CliParameters {
     private static final Pattern JDBC_URL_SECRET = Pattern.compile(
             "(?i)([?&]" + Pattern.quote(PGProperty.PASSWORD.getName()) + "=)[^&]*");
 
-    @Parameter(names = { "-source_pbf" }, required = true,order = 1,description = "Source path for OpenStreetMap data in PBF format")
+    @Parameter(names = { "-source_pbf" }, required = true, order = 1,
+            description = "Local path or HTTP(S) URL of an OpenStreetMap PBF. Remote input is streamed on each pass")
     private String sourceFilePath;
     @Parameter(names = {"-scale_approx_calc"}, description = "Approximate scale calculation. Value 'false' - distance in meter")
     private boolean scaleApproximation = false;
@@ -163,7 +164,7 @@ public class CliParameters {
     @Override
     public String toString() {
         return new ToStringBuilder(this, ToStringStyle.JSON_STYLE)
-                .append("sourceFilePath", sourceFilePath)
+                .append("sourceFilePath", PbfSource.forLog(sourceFilePath))
                 .append("scaleApproximation", scaleApproximation)
                 .append("collectOnlyStat", collectOnlyStat)
                 .append("skipBuildings", skipBuildings)

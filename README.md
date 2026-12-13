@@ -70,6 +70,43 @@ Maven modules: `extension-api` (extension points), `loader` (the loader jar
 
 ```
 
+## Stream a PBF over HTTP or HTTPS
+
+Pass a URL to `-source_pbf` in place of the local filename. With the JAR, use `-osmium_docker false`
+if you have `/usr/bin/osmium`, `curl` and CA certificates installed.
+
+```bash
+java -jar loader/target/osm-to-pgsnapshot-schema-ng-1.0-SNAPSHOT.jar \
+  -osmium_docker false \
+  -source_pbf 'https://download.geofabrik.de/europe/cyprus-latest.osm.pbf'
+```
+
+For Arrow or Parquet export on Java 21, add `--add-opens=java.base/java.nio=ALL-UNNAMED` before `-jar`.
+
+With the project image built above, run the following command in a writable directory.
+
+```bash
+docker run --rm -v "$PWD:/work" -w /work openstreetmap_h3:latest \
+  -source_pbf 'https://download.geofabrik.de/europe/cyprus-latest.osm.pbf'
+```
+
+Both examples write `cyprus-latest_loc_ways/` in the working directory. Output names and import metadata use
+the original URL's filename without query parameters. Local file input still writes results next to the PBF.
+When the JAR runs osmium in Docker (the default), remote reads use the locally built `openstreetmap_h3:latest`
+image for curl and HTTPS certificates. The URL must be reachable from both the JVM and the container.
+
+The loader never saves a full copy of the remote PBF. It reads the header and resolves redirects, then osmium
+reopens the URL for each pass. A default TSV load normally makes **four full reads**, two for way locations and
+two for multipolygons. Use `-parallel_multipolygon_export false` to run them sequentially. Arrow, Parquet and
+initial JDBC loads sample blocks during a full sequential read of the first response. Administrative boundaries
+and updates may require additional passes and still use temporary files for extracted subsets.
+For remote updates, any nonzero exit from `osmium getid` stops the update because missing objects and failed
+downloads can return the same status.
+
+Prefer a dated snapshot for long runs. The server must allow repeated GET requests for the same data. When
+available, the loader sends a strong ETag in `If-Match` or a modification date in `If-Unmodified-Since` on
+subsequent reads. Signed URLs must stay valid for the whole run and may be visible in process arguments.
+
 ## Usage details:
 ```
 ~/dev/projects/oss_contrib/openstreetmap_h3$ java -jar loader/target/osm-to-pgsnapshot-schema-ng-1.0-SNAPSHOT.jar
@@ -77,7 +114,7 @@ The following option is required: [-source_pbf]
 Usage: <main class> [options]
   Options:
   * -source_pbf
-      Source path for OpenStreetMap data in PBF format
+      Local path or HTTP(S) URL of an OpenStreetMap PBF. Remote input is streamed on each pass
     -collect_only_statistics
       Collect only statistics from data - partition distribution
       Default: false
@@ -824,7 +861,8 @@ partitions, relations and ways crossing H3 cells get one more connection each, m
 and `-collect_only_statistics` can't be combined with `-pg_jdbc_url`.
 
 Partitions must exist before the first row, so their boundaries come from the node density of a sample of PBF blocks
-(at most 2048 blocks) and the same `-data_partition_ratio` rule; they can differ from the file mode by an H3 cell of
+(up to 2048 blocks for known sizes, about one per MiB for streams of unknown size) and the same
+`-data_partition_ratio` rule. They can differ from the file mode by an H3 cell of
 resolution 2. Each partition is created and loaded in one transaction of its connection, so `COPY ... FREEZE` and the
 WAL skip with `wal_level=minimal` work as in the file mode. The schema is committed before the data: a failed run rolls
 back the loaded partitions and relations but leaves the empty schema, so recreate the database before the next run.

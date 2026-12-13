@@ -3,6 +3,7 @@ package com.github.isuhorukov.osm.pgsnapshot.util;
 import com.github.isuhorukov.osm.pgsnapshot.model.Partition;
 import com.google.protobuf.InvalidProtocolBufferException;
 import com.uber.h3core.H3Core;
+import org.apache.commons.io.IOUtils;
 import org.openstreetmap.osmosis.core.container.v0_6.EntityContainer;
 import org.openstreetmap.osmosis.core.container.v0_6.NodeContainer;
 import org.openstreetmap.osmosis.core.domain.v0_6.Node;
@@ -13,9 +14,12 @@ import org.openstreetmap.osmosis.pbf2.v0_6.impl.RawBlob;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.io.DataInputStream;
+import java.io.EOFException;
 import java.io.File;
 import java.io.IOException;
 import java.io.RandomAccessFile;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -52,7 +56,7 @@ public final class PartitionEstimator {
         return partitions;
     }
 
-    static List<Partition> partitions(Map<Short, Long> nodeCounts, double thresholdPercentFromMaxPartition) {
+    public static List<Partition> partitions(Map<Short, Long> nodeCounts, double thresholdPercentFromMaxPartition) {
         if (nodeCounts.isEmpty()) {
             Partition partition = new Partition(0, (short) PartitionSplitter.LOWER_H3_3_BOUND,
                     (short) PartitionSplitter.HIGH_H3_3_BOUND, 0);
@@ -64,6 +68,46 @@ public final class PartitionEstimator {
 
     static int sampleCount(long fileSize) {
         return (int) Math.max(MIN_SAMPLES, Math.min(MAX_SAMPLES, fileSize / BYTES_PER_SAMPLE));
+    }
+
+    /** The stream is positioned just after the OSMHeader. Sample without seeking or storing skipped blobs. */
+    public static Map<Short, Long> sampleNodeCounts(DataInputStream input, long length) throws IOException {
+        H3Core h3Core = H3Core.newInstance();
+        Map<Short, Long> nodeCounts = new HashMap<>();
+        long interval = length > 0 ? 1 + (length - 1) / sampleCount(length) : BYTES_PER_SAMPLE;
+        log.info("Sampling PBF stream at {} byte intervals", interval);
+        long offset = 0;
+        long nextSample = 0;
+        byte[] size = new byte[Integer.BYTES];
+        while (true) {
+            int read = input.readNBytes(size, 0, size.length);
+            if (read == 0) {
+                return nodeCounts;
+            }
+            if (read != size.length) {
+                throw new EOFException("Truncated PBF blob header length");
+            }
+            int headerLength = ByteBuffer.wrap(size).getInt();
+            if (headerLength <= 0 || headerLength > MAX_BLOB_HEADER_SIZE) {
+                throw new IOException("Invalid PBF blob header size " + headerLength);
+            }
+            byte[] header = new byte[headerLength];
+            input.readFully(header);
+            Fileformat.BlobHeader blob = Fileformat.BlobHeader.parseFrom(header);
+            int dataSize = blob.getDatasize();
+            if (dataSize <= 0 || dataSize > MAX_BLOB_SIZE) {
+                throw new IOException("Invalid PBF blob size " + dataSize);
+            }
+            if (offset >= nextSample && OSM_DATA.equals(blob.getType())) {
+                byte[] data = new byte[dataSize];
+                input.readFully(data);
+                countNodes(data, h3Core, nodeCounts);
+                nextSample = (offset / interval + 1) * interval;
+            } else {
+                IOUtils.skipFully(input, dataSize);
+            }
+            offset += Integer.BYTES + headerLength + dataSize;
+        }
     }
 
     static Map<Short, Long> sampleNodeCounts(File pbfFile) throws IOException {

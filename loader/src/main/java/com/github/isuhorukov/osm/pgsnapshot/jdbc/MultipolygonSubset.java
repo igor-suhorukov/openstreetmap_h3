@@ -1,6 +1,7 @@
 package com.github.isuhorukov.osm.pgsnapshot.jdbc;
 
 import com.github.isuhorukov.osm.pgsnapshot.ExternalProcessing;
+import com.github.isuhorukov.osm.pgsnapshot.PbfSource;
 import com.github.isuhorukov.osm.pgsnapshot.PipedProcess;
 import com.github.isuhorukov.osm.pgsnapshot.output.ResourceCopier;
 import com.github.isuhorukov.osm.pgsnapshot.pipeline.MultipolygonTags;
@@ -42,7 +43,7 @@ final class MultipolygonSubset {
         this.workers = workers;
     }
 
-    long copy(Connection connection, PsqlRunner runner, File sourcePbfFile)
+    long copy(Connection connection, PsqlRunner runner, PbfSource sourcePbf)
             throws IOException, InterruptedException, SQLException {
         long start = System.currentTimeMillis();
         runner.run(connection, ResourceCopier.updateScript(ResourceCopier.UPDATE_AFFECTED_RELATIONS_SQL));
@@ -54,10 +55,10 @@ final class MultipolygonSubset {
         Path directory = Files.createTempDirectory("osm-update-multipolygon", OWNER_ONLY);
         File subset = directory.resolve(SUBSET_FILE).toFile();
         try {
-            externalProcessing.extractRelations(sourcePbfFile, relationIds, subset);
+            externalProcessing.extractRelations(sourcePbf, relationIds, subset);
             checkCancelled();
             long rows;
-            try (PipedProcess subsetExport = externalProcessing.startMultipolygonExport(subset)) {
+            try (PipedProcess subsetExport = externalProcessing.startMultipolygonExport(PbfSource.local(subset))) {
                 export.set(subsetExport);
                 checkCancelled();
                 rows = MultipolygonCopy.copyExport(connection, subsetExport, multipolygonTags, workers);

@@ -34,10 +34,11 @@ public class ExternalProcessing {
         long partSize = multipolygonCount / scriptCount + 1;
         String resultDirFullPath = resultDirectory.getPath();
         String multipolygonSourceTsv = resultDirFullPath + MULTIPOLYGON_SOURCE_TSV;
-        String splitCommand = "cat " + multipolygonSourceTsv + " | grep $'\\trelation\\t' | split -l " + partSize + " - " + resultDirFullPath + "/multipolygon/multipolygon_";
+        String splitCommand = "grep $'\\trelation\\t' multipolygon/source.tsv | split -l " + partSize
+                + " - multipolygon/multipolygon_";
         log.info(splitCommand);
         long multipolygonSplitStart = System.currentTimeMillis();
-        runCliCommand(new String[]{"/bin/bash", "-c", splitCommand});
+        runProcess(new ProcessBuilder("/bin/bash", "-c", splitCommand).directory(resultDirectory).start(), splitCommand);
         long splitTime = System.currentTimeMillis() - multipolygonSplitStart;
 
         try {
@@ -63,45 +64,45 @@ public class ExternalProcessing {
         }
     }
 
-    public PipedProcess startAddLocationsToWays(File sourcePbfFile, boolean preserveAllNodes) throws IOException {
-        return PipedProcess.start(addLocationsToWaysCommand(sourcePbfFile, preserveAllNodes),
-                new File(sourcePbfFile.getParent()));
+    public PipedProcess startAddLocationsToWays(PbfSource source, boolean preserveAllNodes) throws IOException {
+        return PipedProcess.start(addLocationsToWaysCommand(source, preserveAllNodes),
+                source.path().getParentFile());
     }
 
-    List<String> addLocationsToWaysCommand(File sourcePbfFile, boolean preserveAllNodes) {
-        List<String> command = osmiumCommand(sourcePbfFile, false);
-        Collections.addAll(command, "add-locations-to-ways", sourcePbfFile.getName(), "-v",
+    List<String> addLocationsToWaysCommand(PbfSource source, boolean preserveAllNodes) {
+        List<String> command = osmiumCommand(source, false);
+        Collections.addAll(command, "add-locations-to-ways", source.argument(false), inputOptions(source),
                 "--output-format", "pbf,pbf_compression=none",
                 preserveAllNodes ? "--keep-untagged-nodes" : "--keep-member-nodes",
-                "-i", getIndexType(sourcePbfFile), "-o", "-");
+                "-i", getIndexType(source), "-o", "-");
         return command;
     }
 
-    public PipedProcess startMultipolygonExport(File sourcePbfFile) throws IOException {
-        return PipedProcess.start(multipolygonExportCommand(sourcePbfFile), new File(sourcePbfFile.getParent()),
+    public PipedProcess startMultipolygonExport(PbfSource source) throws IOException {
+        return PipedProcess.start(multipolygonExportCommand(source), source.path().getParentFile(),
                 ResourceCopier.resourceBytes("/" + ResourceCopier.OSMIUM_EXPORT_JSON));
     }
 
-    List<String> multipolygonExportCommand(File sourcePbfFile) {
-        List<String> command = osmiumCommand(sourcePbfFile, true);
-        Collections.addAll(command, "export", "-e", "--config=/dev/stdin", "-i", getIndexType(sourcePbfFile),
-                "--geometry-types", "polygon", "-v", "-f", "pg", "-x", "tags_type=hstore",
-                sourcePbfFile.getName(), "-o", "-");
+    List<String> multipolygonExportCommand(PbfSource source) {
+        List<String> command = osmiumCommand(source, true);
+        Collections.addAll(command, "export", "-e", "--config=/dev/stdin", "-i", getIndexType(source),
+                "--geometry-types", "polygon", inputOptions(source), "-f", "pg", "-x", "tags_type=hstore",
+                source.argument(false), "-o", "-");
         return command;
     }
 
-    public void extractAdminBoundaries(File sourcePbfFile, File outputPbfFile)
+    public void extractAdminBoundaries(PbfSource source, File outputPbfFile)
             throws IOException, InterruptedException {
-        try (PipedProcess filter = PipedProcess.start(adminBoundariesCommand(sourcePbfFile, outputPbfFile),
-                sourcePbfFile.getAbsoluteFile().getParentFile())) {
+        try (PipedProcess filter = PipedProcess.start(adminBoundariesCommand(source, outputPbfFile),
+                source.path().getParentFile())) {
             filter.waitForSuccess();
         }
     }
 
-    List<String> adminBoundariesCommand(File sourcePbfFile, File outputPbfFile) {
-        List<String> command = osmiumCommand(sourcePbfFile, false, outputPbfFile.getAbsoluteFile().getParent());
-        Collections.addAll(command, "tags-filter", sourcePbfFile.getAbsolutePath(), "r/boundary=administrative",
-                "--overwrite", "-v", "-f", "pbf", "-o", outputPbfFile.getAbsolutePath());
+    List<String> adminBoundariesCommand(PbfSource source, File outputPbfFile) {
+        List<String> command = osmiumCommand(source, false, outputPbfFile.getAbsoluteFile().getParent());
+        Collections.addAll(command, "tags-filter", source.argument(true), "r/boundary=administrative",
+                "--overwrite", inputOptions(source), "-f", "pbf", "-o", outputPbfFile.getAbsolutePath());
         return command;
     }
 
@@ -110,56 +111,76 @@ public class ExternalProcessing {
     }
 
     List<String> relationsOplCommand(File pbfFile) {
-        List<String> command = osmiumCommand(pbfFile, false);
+        List<String> command = osmiumCommand(PbfSource.local(pbfFile), false);
         Collections.addAll(command, "cat", pbfFile.getAbsolutePath(), "-t", "relation", "-f", "opl", "-o", "-");
         return command;
     }
 
-    public void extractRelations(File sourcePbfFile, Collection<Long> relationIds, File outputPbfFile)
+    public void extractRelations(PbfSource source, Collection<Long> relationIds, File outputPbfFile)
             throws IOException, InterruptedException {
         StringBuilder ids = new StringBuilder();
         for (long relationId : relationIds) {
             ids.append('r').append(relationId).append('\n');
         }
-        try (PipedProcess getid = PipedProcess.start(extractRelationsCommand(sourcePbfFile, outputPbfFile),
-                new File(sourcePbfFile.getParent()), ids.toString().getBytes(StandardCharsets.US_ASCII))) {
-            getid.waitForSuccessUpTo(GETID_MISSING_OBJECTS_EXIT_CODE);
+        try (PipedProcess getid = PipedProcess.start(extractRelationsCommand(source, outputPbfFile),
+                source.path().getParentFile(), ids.toString().getBytes(StandardCharsets.US_ASCII))) {
+            // getid also exits with 1 on download failure. Never apply a potentially partial remote subset.
+            getid.waitForSuccessUpTo(source.isRemote() ? 0 : GETID_MISSING_OBJECTS_EXIT_CODE);
         }
     }
 
-    List<String> extractRelationsCommand(File sourcePbfFile, File outputPbfFile) {
-        List<String> command = osmiumCommand(sourcePbfFile, true, outputPbfFile.getAbsoluteFile().getParent());
-        Collections.addAll(command, "getid", "-r", "--overwrite", "-i", "-", "-v", "-f", "pbf",
-                sourcePbfFile.getAbsolutePath(), "-o", outputPbfFile.getAbsolutePath());
+    List<String> extractRelationsCommand(PbfSource source, File outputPbfFile) {
+        List<String> command = osmiumCommand(source, true, outputPbfFile.getAbsoluteFile().getParent());
+        Collections.addAll(command, "getid", "-r", "--overwrite", "-i", "-", inputOptions(source), "-f", "pbf",
+                source.argument(true), "-o", outputPbfFile.getAbsolutePath());
         return command;
     }
 
-    private List<String> osmiumCommand(File sourcePbfFile, boolean standardInput, String... extraMounts) {
-        String basePath = sourcePbfFile.getAbsoluteFile().getParent();
+    // Explicit format for signed URLs and endpoints without a suffix. Verbose osmium logs include the full URL.
+    private static String inputOptions(PbfSource source) {
+        return source.isRemote() ? "--input-format=pbf" : "-v";
+    }
+
+    private List<String> osmiumCommand(PbfSource source, boolean standardInput, String... extraMounts) {
+        String basePath = source.path().getParent();
         List<String> command = new ArrayList<>();
         if (invokeDockerCommand) {
             Collections.addAll(command, "docker", "run");
             if (standardInput) {
                 command.add("-i");
             }
-            Collections.addAll(command, "--rm", "--log-driver", "none", "-w", basePath, "-v", basePath + ":" + basePath);
+            Collections.addAll(command, "--rm", "--log-driver", "none");
+            if (!source.isRemote()) {
+                Collections.addAll(command, "-w", basePath, "-v", basePath + ":" + basePath);
+            }
             for (String mount : extraMounts) {
-                if (!mount.equals(basePath)) {
+                if (source.isRemote() || !mount.equals(basePath)) {
                     Collections.addAll(command, "-v", mount + ":" + mount);
                 }
             }
+            if (source.isRemote()) {
+                // The standalone osmium image lacks curl and the HTTPS trust store.
+                Collections.addAll(command, "--volume", source.curlHome() + ":/curl:ro", "--env", "CURL_HOME=/curl",
+                        "--entrypoint", "/usr/bin/osmium", "openstreetmap_h3:latest");
+                return command;
+            }
             command.add("mschilde/osmium-tool");
+        } else if (source.isRemote()) {
+            Collections.addAll(command, "env", "CURL_HOME=" + source.curlHome());
         }
         command.add("/usr/bin/osmium");
         return command;
     }
 
-    private static void runCliCommand(String[] cmdarray) throws IOException, InterruptedException {
-        runProcess(Runtime.getRuntime().exec(cmdarray), Arrays.toString(cmdarray));
+    public static String getIndexType(File sourcePbfFile) {
+        return getIndexType(PbfSource.local(sourcePbfFile));
     }
 
-    public static String getIndexType(File sourcePbfFile) {
-        long sourceFileLength = sourcePbfFile.length();
+    private static String getIndexType(PbfSource source) {
+        long sourceFileLength = source.length();
+        if (sourceFileLength < 0) {
+            return "flex_mem";
+        }
         long maxMemory = Runtime.getRuntime().maxMemory();
         return sourceFileLength > maxMemory ? "dense_file_array" : "sparse_mem_array";
     }

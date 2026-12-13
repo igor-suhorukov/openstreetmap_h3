@@ -3,6 +3,7 @@ package com.github.isuhorukov.osm.pgsnapshot.pipeline;
 import com.github.isuhorukov.osm.pgsnapshot.ArrowFormat;
 import com.github.isuhorukov.osm.pgsnapshot.CliParameters;
 import com.github.isuhorukov.osm.pgsnapshot.ExternalProcessing;
+import com.github.isuhorukov.osm.pgsnapshot.PbfSource;
 import com.github.isuhorukov.osm.pgsnapshot.PipedProcess;
 import com.github.isuhorukov.osm.pgsnapshot.Splitter;
 import com.github.isuhorukov.osm.pgsnapshot.admin.AdminBinder;
@@ -22,9 +23,7 @@ import com.github.isuhorukov.osm.pgsnapshot.model.statistics.BlockStat;
 import com.github.isuhorukov.osm.pgsnapshot.model.statistics.MultipolygonTime;
 import com.github.isuhorukov.osm.pgsnapshot.model.statistics.PbfStatistics;
 import com.github.isuhorukov.osm.pgsnapshot.output.*;
-import com.github.isuhorukov.osm.pgsnapshot.pbfextractor.ReplicationHeader;
 import com.github.isuhorukov.osm.pgsnapshot.util.GeometryH33;
-import com.github.isuhorukov.osm.pgsnapshot.util.PartitionEstimator;
 import com.google.common.util.concurrent.MoreExecutors;
 import com.uber.h3core.H3Core;
 import org.openstreetmap.osmosis.core.container.v0_6.EntityContainer;
@@ -74,41 +73,38 @@ public class Pipeline {
     public void run() throws IOException, InterruptedException {
         long commandStartTime = System.currentTimeMillis();
 
-        File sourcePbfFile = new File(parameters.getSourceFilePath());
-        if (!sourcePbfFile.exists() || sourcePbfFile.length() == 0) {
-            throw new IllegalArgumentException("Input pbf should exists and should be non empty");
-        }
-
         log.info("{}", parameters);
-        initTagExtensions();
-        ExternalProcessing externalProcessing = new ExternalProcessing(parameters.isInvokeDockerCommand());
-        if (parameters.isAdminUnitsOnly()) {
-            exportAdminUnitsOnly(externalProcessing, sourcePbfFile, commandStartTime);
-        } else if (parameters.isUpdate()) {
-            updatePostgresql(externalProcessing, sourcePbfFile, commandStartTime);
-        } else if (parameters.isLoadPostgresqlJdbc()) {
-            loadPostgresql(externalProcessing, sourcePbfFile, commandStartTime);
-        } else {
-            saveFiles(externalProcessing, sourcePbfFile, commandStartTime);
+        try (PbfSource sourcePbf = PbfSource.open(parameters)) {
+            initTagExtensions();
+            ExternalProcessing externalProcessing = new ExternalProcessing(parameters.isInvokeDockerCommand());
+            if (parameters.isAdminUnitsOnly()) {
+                exportAdminUnitsOnly(externalProcessing, sourcePbf, commandStartTime);
+            } else if (parameters.isUpdate()) {
+                updatePostgresql(externalProcessing, sourcePbf, commandStartTime);
+            } else if (parameters.isLoadPostgresqlJdbc()) {
+                loadPostgresql(externalProcessing, sourcePbf, commandStartTime);
+            } else {
+                saveFiles(externalProcessing, sourcePbf, commandStartTime);
+            }
         }
     }
 
-    private void updatePostgresql(ExternalProcessing externalProcessing, File sourcePbfFile, long commandStartTime)
+    private void updatePostgresql(ExternalProcessing externalProcessing, PbfSource sourcePbf, long commandStartTime)
             throws IOException, InterruptedException {
-        try (PostgresqlUpdater updater = PostgresqlUpdater.start(parameters, sourcePbfFile, tagExtensions,
+        try (PostgresqlUpdater updater = PostgresqlUpdater.start(parameters, sourcePbf, tagExtensions,
                 multipolygonTags, externalProcessing, this::recordFailure)) {
             if (updater.isUpToDate()) {
                 return;
             }
             long processingStartTime = System.currentTimeMillis();
-            ProcessedBlocks processedBlocks = processBlocks(externalProcessing, sourcePbfFile, null,
+            ProcessedBlocks processedBlocks = processBlocks(externalProcessing, sourcePbf, null,
                     updater.blockWriter(maxBlocksInFlight(), this::recordFailure), processingStartTime,
                     updater.getStoredVersions(), null);
             StatisticsWriter.printProcessingStatistics(processedBlocks.blockStatistics, processedBlocks.blockCount,
                     System.currentTimeMillis() - processingStartTime, processedBlocks.multipolygonCount());
             updater.finishDelta();
             try (MultipolygonExport multipolygonSubset = MultipolygonExport.start(
-                    () -> updater.copyMultipolygonSubset(sourcePbfFile), updater::cancelMultipolygonSubset, true)) {
+                    () -> updater.copyMultipolygonSubset(sourcePbf), updater::cancelMultipolygonSubset, true)) {
                 updater.applyRows();
                 multipolygonSubset.await();
             }
@@ -120,23 +116,23 @@ public class Pipeline {
         }
     }
 
-    private void loadPostgresql(ExternalProcessing externalProcessing, File sourcePbfFile, long commandStartTime)
+    private void loadPostgresql(ExternalProcessing externalProcessing, PbfSource sourcePbf, long commandStartTime)
             throws IOException, InterruptedException {
         AdminUnits adminUnits = parameters.isAdminUnits()
-                ? AdminUnits.prepare(parameters, externalProcessing, sourcePbfFile) : null;
-        try (PostgresqlLoader loader = PostgresqlLoader.start(parameters, sourcePbfFile, tagExtensions,
+                ? AdminUnits.prepare(parameters, externalProcessing, sourcePbf) : null;
+        try (PostgresqlLoader loader = PostgresqlLoader.start(parameters, sourcePbf, tagExtensions,
                 multipolygonTags, adminUnits, this::recordFailure)) {
             if (parameters.isUpdatable()) {
-                loader.addImportState(importState(sourcePbfFile));
+                loader.addImportState(importState(sourcePbf));
             }
             long processingStartTime = System.currentTimeMillis();
             ProcessedBlocks processedBlocks;
             long dataProcessingTime;
             MultipolygonTime multipolygonTime = new MultipolygonTime();
             try (MultipolygonExport multipolygonExport = MultipolygonExport.start(
-                    () -> loader.copyMultipolygons(externalProcessing, sourcePbfFile), loader::cancelMultipolygons,
+                    () -> loader.copyMultipolygons(externalProcessing, sourcePbf), loader::cancelMultipolygons,
                     parameters.isParallelMultipolygonExport())) {
-                processedBlocks = processBlocks(externalProcessing, sourcePbfFile, null,
+                processedBlocks = processBlocks(externalProcessing, sourcePbf, null,
                         loader.blockWriter(maxBlocksInFlight(), this::recordFailure), processingStartTime,
                         StoredVersions.NONE, adminUnits != null ? adminUnits.getBinder() : null);
                 dataProcessingTime = System.currentTimeMillis() - processingStartTime;
@@ -153,14 +149,14 @@ public class Pipeline {
             throw new IllegalStateException("Loading into PostgreSQL failed", e);
         }
         if (adminUnits != null) {
-            exportAdminUnits(adminUnits, sourcePbfFile);
+            exportAdminUnits(adminUnits, sourcePbf);
         }
     }
 
-    private void exportAdminUnits(AdminUnits adminUnits, File sourcePbfFile) throws IOException, InterruptedException {
+    private void exportAdminUnits(AdminUnits adminUnits, PbfSource sourcePbf) throws IOException, InterruptedException {
         if (parameters.getAdminUnitsExport() != null) {
             long start = System.currentTimeMillis();
-            writeAdminUnitsExport(adminUnits, sourcePbfFile);
+            writeAdminUnitsExport(adminUnits, sourcePbf);
             log.info("admin unit directory exported in {} ms", System.currentTimeMillis() - start);
         }
         if (log.isInfoEnabled()) {
@@ -168,29 +164,29 @@ public class Pipeline {
         }
     }
 
-    private void exportAdminUnitsOnly(ExternalProcessing externalProcessing, File sourcePbfFile,
+    private void exportAdminUnitsOnly(ExternalProcessing externalProcessing, PbfSource sourcePbf,
                                       long commandStartTime) throws IOException, InterruptedException {
-        writeAdminUnitsExport(AdminUnits.prepare(parameters, externalProcessing, sourcePbfFile), sourcePbfFile);
+        writeAdminUnitsExport(AdminUnits.prepare(parameters, externalProcessing, sourcePbf), sourcePbf);
         log.info("admin unit directory exported in {} ms", System.currentTimeMillis() - commandStartTime);
     }
 
-    private void writeAdminUnitsExport(AdminUnits adminUnits, File sourcePbfFile)
+    private void writeAdminUnitsExport(AdminUnits adminUnits, PbfSource sourcePbf)
             throws IOException, InterruptedException {
         try (DuckDbParquetWriter exportWriter = exportParquetWriter()) {
-            new AdminUnitsOutput(adminUnits, importStateJson(sourcePbfFile))
+            new AdminUnitsOutput(adminUnits, importStateJson(sourcePbf))
                     .export(new File(parameters.getAdminUnitsExport()), exportWriter)
                     .write();
         }
     }
 
-    private void saveFiles(ExternalProcessing externalProcessing, File sourcePbfFile, long commandStartTime)
+    private void saveFiles(ExternalProcessing externalProcessing, PbfSource sourcePbf, long commandStartTime)
             throws IOException, InterruptedException {
-        File resultDirectory = prepareResultDirectory(sourcePbfFile);
+        File resultDirectory = prepareResultDirectory(sourcePbf);
         AdminUnits adminUnits = parameters.isAdminUnits()
-                ? AdminUnits.prepare(parameters, externalProcessing, sourcePbfFile) : null;
-        String importState = parameters.isSaveArrow() || adminUnits != null ? importStateJson(sourcePbfFile) : null;
+                ? AdminUnits.prepare(parameters, externalProcessing, sourcePbf) : null;
+        String importState = parameters.isSaveArrow() || adminUnits != null ? importStateJson(sourcePbf) : null;
         List<Partition> partitions = parameters.isSaveArrow()
-                ? PartitionEstimator.estimatePartitions(sourcePbfFile, parameters.getThresholdPercentFromMaxPartition())
+                ? sourcePbf.partitions(parameters.getThresholdPercentFromMaxPartition())
                 : Collections.emptyList();
         try (DuckDbParquetWriter parquetWriter = parameters.isSaveArrow()
                 ? DuckDbParquetWriter.open(parameters.getGeoParquetVersion(), parameters.getParquetCompression(),
@@ -201,7 +197,7 @@ public class Pipeline {
                     importState, adminUnits)
                     : null;
             try {
-                saveFiles(externalProcessing, sourcePbfFile, resultDirectory, partitionFiles, adminUnits,
+                saveFiles(externalProcessing, sourcePbf, resultDirectory, partitionFiles, adminUnits,
                         commandStartTime);
             } finally {
                 if (partitionFiles != null) {
@@ -246,7 +242,7 @@ public class Pipeline {
                 Set.of(AdminDirectoryArrow.GEOM));
     }
 
-    private void saveFiles(ExternalProcessing externalProcessing, File sourcePbfFile, File resultDirectory,
+    private void saveFiles(ExternalProcessing externalProcessing, PbfSource sourcePbf, File resultDirectory,
                            PartitionFiles partitionFiles, AdminUnits adminUnits, long commandStartTime)
             throws IOException, InterruptedException {
         boolean saveImportScripts = !parameters.isCollectOnlyStat() && parameters.isSavePostgresqlTsv();
@@ -255,10 +251,10 @@ public class Pipeline {
 
         long processingStartTime = System.currentTimeMillis();
         try (MultipolygonExport multipolygonExport = MultipolygonExport.start(
-                () -> exportMultipolygons(externalProcessing, sourcePbfFile, resultDirectory, saveImportScripts,
+                () -> exportMultipolygons(externalProcessing, sourcePbf, resultDirectory, saveImportScripts,
                         partitionFiles, adminBinder),
                 exportMultipolygons && parameters.isParallelMultipolygonExport())) {
-            ProcessedBlocks processedBlocks = processBlocksToFiles(externalProcessing, sourcePbfFile, resultDirectory,
+            ProcessedBlocks processedBlocks = processBlocksToFiles(externalProcessing, sourcePbf, resultDirectory,
                     partitionFiles, processingStartTime, adminBinder);
             long multipolygonCount = processedBlocks.multipolygonCount();
             long dataProcessingTime = System.currentTimeMillis() - processingStartTime;
@@ -281,7 +277,7 @@ public class Pipeline {
                     multipolygonCount, dataProcessingTime, processedBlocks.addLocationsToWaysTime, multipolygonTime,
                     System.currentTimeMillis() - commandStartTime));
             if (saveImportScripts && parameters.isUpdatable()) {
-                ImportState.write(resultDirectory, importState(sourcePbfFile));
+                ImportState.write(resultDirectory, importState(sourcePbf));
             }
         }
     }
@@ -306,13 +302,13 @@ public class Pipeline {
                 relationMetadata);
     }
 
-    private long exportMultipolygons(ExternalProcessing externalProcessing, File sourcePbfFile, File resultDirectory,
+    private long exportMultipolygons(ExternalProcessing externalProcessing, PbfSource sourcePbf, File resultDirectory,
                                      boolean saveTsv, PartitionFiles partitionFiles, AdminBinder adminBinder)
             throws IOException, InterruptedException {
         long start = System.currentTimeMillis();
         MultipolygonBatchProcessor processor = new MultipolygonBatchProcessor(multipolygonTags, saveTsv,
                 partitionFiles != null ? partitionFiles.getArrowSpill() : null, GeometryH33.instance(), adminBinder);
-        try (PipedProcess export = externalProcessing.startMultipolygonExport(sourcePbfFile);
+        try (PipedProcess export = externalProcessing.startMultipolygonExport(sourcePbf);
              OutputStream tsvOutput = saveTsv
                      ? new BufferedOutputStream(new FileOutputStream(new File(resultDirectory,
                      ExternalProcessing.MULTIPOLYGON_SOURCE_TSV)), MULTIPOLYGON_OUTPUT_BUFFER)
@@ -348,13 +344,13 @@ public class Pipeline {
         }
     }
 
-    private byte[] importState(File sourcePbfFile) throws IOException {
-        return ImportState.tsv(ImportState.LOAD, sourcePbfFile, ReplicationHeader.read(sourcePbfFile),
+    private byte[] importState(PbfSource sourcePbf) throws IOException {
+        return ImportState.tsv(ImportState.LOAD, sourcePbf.path(), sourcePbf.header(),
                 ImportState.parametersJson(parameters, tagExtensions));
     }
 
-    private String importStateJson(File sourcePbfFile) throws IOException {
-        return ImportState.json(ImportState.LOAD, sourcePbfFile, ReplicationHeader.read(sourcePbfFile),
+    private String importStateJson(PbfSource sourcePbf) throws IOException {
+        return ImportState.json(ImportState.LOAD, sourcePbf.path(), sourcePbf.header(),
                 ImportState.parametersJson(parameters, tagExtensions));
     }
 
@@ -365,9 +361,9 @@ public class Pipeline {
         }
     }
 
-    private File prepareResultDirectory(File sourcePbfFile) throws IOException {
+    private File prepareResultDirectory(PbfSource sourcePbf) throws IOException {
         File resultDirectory = ResultLayout.prepareResultDirectories(
-                new File(sourcePbfFile.getParent(), ResultLayout.resultDirectoryNameFromSource(sourcePbfFile)),
+                new File(sourcePbf.path().getParent(), ResultLayout.resultDirectoryNameFromSource(sourcePbf.path())),
                 parameters.isSavePostgresqlTsv(), parameters.isSaveArrow());
 
         ResourceCopier.copyOsmiumSettings(resultDirectory);
@@ -390,7 +386,7 @@ public class Pipeline {
         return Math.max(1, parameters.getWorkers()) * BLOCKS_IN_FLIGHT_PER_WORKER;
     }
 
-    private ProcessedBlocks processBlocksToFiles(ExternalProcessing externalProcessing, File sourcePbfFile,
+    private ProcessedBlocks processBlocksToFiles(ExternalProcessing externalProcessing, PbfSource sourcePbf,
                                                  File resultDirectory, PartitionFiles partitionFiles,
                                                  long processingStartTime, AdminBinder adminBinder)
             throws IOException, InterruptedException {
@@ -398,7 +394,7 @@ public class Pipeline {
         File spillDirectory = partitionFiles != null ? partitionFiles.getSpillDirectory() : null;
         ArrowSpill arrowSpill = partitionFiles != null ? partitionFiles.getArrowSpill() : null;
         try {
-            return processBlocks(externalProcessing, sourcePbfFile, arrowSpill, new TsvBlockWriter(
+            return processBlocks(externalProcessing, sourcePbf, arrowSpill, new TsvBlockWriter(
                     saveExecutorService, resultDirectory, spillDirectory, maxBlocksInFlight(), this::recordFailure),
                     processingStartTime, StoredVersions.NONE, adminBinder);
         } finally {
@@ -406,7 +402,7 @@ public class Pipeline {
         }
     }
 
-    private ProcessedBlocks processBlocks(ExternalProcessing externalProcessing, File sourcePbfFile,
+    private ProcessedBlocks processBlocks(ExternalProcessing externalProcessing, PbfSource sourcePbf,
                                           ArrowSpill arrowSpill, OrderedBlockWriter blockWriter,
                                           long processingStartTime, StoredVersions storedVersions,
                                           AdminBinder adminBinder)
@@ -420,7 +416,7 @@ public class Pipeline {
         Map<Long, BlockStat> blockStat = new ConcurrentHashMap<>();
         int blockCount;
         long addLocationsToWaysTime;
-        try (PipedProcess addLocationsToWays = externalProcessing.startAddLocationsToWays(sourcePbfFile,
+        try (PipedProcess addLocationsToWays = externalProcessing.startAddLocationsToWays(sourcePbf,
                 parameters.isPreserveAllNodes())) {
             blockCount = Splitter.splitPbfByBlocks(addLocationsToWays.getInputStream(), (rawBlob, blockNumber) ->
                     submitBlock(executorService, blockWriter, blockNumber, () -> processBlock(rawBlob,

@@ -38,25 +38,29 @@ public final class ReplicationHeader {
 
     public static ReplicationHeader read(File pbfFile) throws IOException {
         try (DataInputStream input = new DataInputStream(new BufferedInputStream(new FileInputStream(pbfFile)))) {
-            int headerLength = input.readInt();
-            if (headerLength <= 0 || headerLength > MAX_BLOB_HEADER_SIZE) {
-                throw new IOException("Invalid PBF blob header size " + headerLength + " in " + pbfFile);
-            }
-            Fileformat.BlobHeader blobHeader = Fileformat.BlobHeader.parseFrom(readBytes(input, headerLength));
-            if (!OSM_HEADER.equals(blobHeader.getType())) {
-                throw new IOException("The first PBF blob of " + pbfFile + " is " + blobHeader.getType() + ", not " + OSM_HEADER);
-            }
-            if (blobHeader.getDatasize() <= 0 || blobHeader.getDatasize() > MAX_BLOB_SIZE) {
-                throw new IOException("Invalid " + OSM_HEADER + " blob size " + blobHeader.getDatasize() + " in " + pbfFile);
-            }
-            Fileformat.Blob blob = Fileformat.Blob.parseFrom(readBytes(input, blobHeader.getDatasize()));
-            if (!blob.hasRaw() && !blob.hasZlibData()) {
-                log.warn("{} block of {} is compressed with an unsupported method, replication fields are ignored",
-                        OSM_HEADER, pbfFile);
-                return NONE;
-            }
-            return of(Osmformat.HeaderBlock.parseFrom(blobData(blob)));
+            return read(input, pbfFile);
         }
+    }
+
+    public static ReplicationHeader read(DataInputStream input, File pbfFile) throws IOException {
+        int headerLength = input.readInt();
+        if (headerLength <= 0 || headerLength > MAX_BLOB_HEADER_SIZE) {
+            throw new IOException("Invalid PBF blob header size " + headerLength + " in " + pbfFile);
+        }
+        Fileformat.BlobHeader blobHeader = Fileformat.BlobHeader.parseFrom(readBytes(input, headerLength));
+        if (!OSM_HEADER.equals(blobHeader.getType())) {
+            throw new IOException("The first PBF blob of " + pbfFile + " is " + blobHeader.getType() + ", not " + OSM_HEADER);
+        }
+        if (blobHeader.getDatasize() <= 0 || blobHeader.getDatasize() > MAX_BLOB_SIZE) {
+            throw new IOException("Invalid " + OSM_HEADER + " blob size " + blobHeader.getDatasize() + " in " + pbfFile);
+        }
+        Fileformat.Blob blob = Fileformat.Blob.parseFrom(readBytes(input, blobHeader.getDatasize()));
+        if (!blob.hasRaw() && !blob.hasZlibData()) {
+            log.warn("{} block of {} is compressed with an unsupported method, replication fields are ignored",
+                    OSM_HEADER, pbfFile);
+            return NONE;
+        }
+        return of(Osmformat.HeaderBlock.parseFrom(blobData(blob)));
     }
 
     static ReplicationHeader of(Osmformat.HeaderBlock header) {
@@ -72,6 +76,9 @@ public final class ReplicationHeader {
         }
         if (!blob.hasZlibData()) {
             throw new IOException("Unsupported compression of " + OSM_HEADER + " block");
+        }
+        if (blob.getRawSize() <= 0 || blob.getRawSize() > MAX_BLOB_SIZE) {
+            throw new IOException("Invalid uncompressed " + OSM_HEADER + " size " + blob.getRawSize());
         }
         Inflater inflater = new Inflater();
         try {

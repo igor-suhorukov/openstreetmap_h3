@@ -2,6 +2,7 @@ package com.github.isuhorukov.osm.pgsnapshot.jdbc;
 
 import com.github.isuhorukov.osm.pgsnapshot.CliParameters;
 import com.github.isuhorukov.osm.pgsnapshot.ExternalProcessing;
+import com.github.isuhorukov.osm.pgsnapshot.PbfSource;
 import com.github.isuhorukov.osm.pgsnapshot.extension.TagExtension;
 import com.github.isuhorukov.osm.pgsnapshot.output.ImportState;
 import com.github.isuhorukov.osm.pgsnapshot.output.OrderedBlockWriter;
@@ -12,7 +13,6 @@ import com.github.isuhorukov.osm.pgsnapshot.pipeline.StoredVersions;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import java.io.File;
 import java.io.IOException;
 import java.sql.Array;
 import java.sql.Connection;
@@ -72,7 +72,7 @@ public final class PostgresqlUpdater implements AutoCloseable {
         this.multipolygonSubset = new MultipolygonSubset(externalProcessing, multipolygonTags, parameters.getWorkers());
     }
 
-    public static PostgresqlUpdater start(CliParameters parameters, File sourcePbfFile, List<TagExtension> tagExtensions,
+    public static PostgresqlUpdater start(CliParameters parameters, PbfSource sourcePbf, List<TagExtension> tagExtensions,
                                           MultipolygonTags multipolygonTags, ExternalProcessing externalProcessing,
                                           Consumer<Throwable> failureListener)
             throws IOException, SQLException, InterruptedException {
@@ -80,7 +80,7 @@ public final class PostgresqlUpdater implements AutoCloseable {
                 new PostgresqlConnections(parameters.getPostgresqlJdbcUrl(), System.getenv()));
         PostgresqlUpdater updater = new PostgresqlUpdater(parameters, connections, externalProcessing, multipolygonTags);
         try {
-            updater.prepare(sourcePbfFile, tagExtensions, failureListener);
+            updater.prepare(sourcePbf, tagExtensions, failureListener);
         } catch (IOException | SQLException | InterruptedException | RuntimeException e) {
             updater.close();
             throw e;
@@ -88,14 +88,14 @@ public final class PostgresqlUpdater implements AutoCloseable {
         return updater;
     }
 
-    private void prepare(File sourcePbfFile, List<TagExtension> tagExtensions, Consumer<Throwable> failureListener)
+    private void prepare(PbfSource sourcePbf, List<TagExtension> tagExtensions, Consumer<Throwable> failureListener)
             throws IOException, SQLException, InterruptedException {
         updateConnection = connections.open("update");
         lock();
         StoredState stored = storedState();
         String parametersJson = ImportState.parametersJson(parameters, tagExtensions);
         checkParameters(stored.parametersJson, parametersJson);
-        ReplicationHeader replication = ReplicationHeader.read(sourcePbfFile);
+        ReplicationHeader replication = sourcePbf.header();
         ReplicationHeader.Freshness freshness = replication.freshnessAgainst(stored.replication);
         if (freshness == ReplicationHeader.Freshness.OLDER) {
             throw new UpdateRefusedException("The source PBF (" + replication + ") is older than the database ("
@@ -108,7 +108,7 @@ public final class PostgresqlUpdater implements AutoCloseable {
         }
         refuseIfDependentForeignKeys();
         inputFiles.add(PostgresqlLoader.IMPORT_STATE_PATH,
-                ImportState.tsv(ImportState.UPDATE, sourcePbfFile, replication, parametersJson));
+                ImportState.tsv(ImportState.UPDATE, sourcePbf.path(), replication, parametersJson));
         inputFiles.add(PostgresqlLoader.STATIC_DIRECTORY + ResourceCopier.MULTIPOLYGON_INSERT_SQL,
                 ResourceCopier.multipolygonInsertScript());
         new PsqlRunner(inputFiles).run(updateConnection, ResourceCopier.updateScript(ResourceCopier.UPDATE_PREPARE_SQL));
@@ -212,10 +212,10 @@ public final class PostgresqlUpdater implements AutoCloseable {
         log.info("delta committed in {} ms", System.currentTimeMillis() - start);
     }
 
-    public long copyMultipolygonSubset(File sourcePbfFile) throws IOException, InterruptedException {
+    public long copyMultipolygonSubset(PbfSource sourcePbf) throws IOException, InterruptedException {
         long start = System.currentTimeMillis();
         try (Connection connection = connections.open("multipolygon-subset")) {
-            multipolygonSubset.copy(connection, new PsqlRunner(inputFiles), sourcePbfFile);
+            multipolygonSubset.copy(connection, new PsqlRunner(inputFiles), sourcePbf);
         } catch (SQLException e) {
             throw new IllegalStateException("multipolygon subset COPY failed", e);
         }

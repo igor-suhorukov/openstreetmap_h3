@@ -1,12 +1,16 @@
 package com.github.isuhorukov.osm.pgsnapshot.util;
 
 import com.github.isuhorukov.osm.pgsnapshot.model.Partition;
+import com.github.isuhorukov.osm.pgsnapshot.pbfextractor.ReplicationHeader;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.openstreetmap.osmosis.osmbinary.Fileformat;
 
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.DataInputStream;
 import java.io.DataOutputStream;
+import java.io.EOFException;
 import java.io.File;
 import java.io.InputStream;
 import java.io.RandomAccessFile;
@@ -107,6 +111,15 @@ class PartitionEstimatorTest {
     }
 
     @Test
+    void streamingSampleRejectsIncompleteBlocks() throws Exception {
+        byte[] block = blob(new byte[50]);
+        for (int length : List.of(1, 4, block.length - 1)) {
+            DataInputStream input = new DataInputStream(new ByteArrayInputStream(block, 0, length));
+            assertThrows(EOFException.class, () -> PartitionEstimator.sampleNodeCounts(input, -1));
+        }
+    }
+
+    @Test
     void sampleNodeCounts_smallPbf_allNodesCounted() throws Exception {
         assumeTrue(Files.isExecutable(OSMIUM), OSMIUM + " is required");
         Path osm = tempDir.resolve("sample.osm");
@@ -122,5 +135,11 @@ class PartitionEstimatorTest {
 
         assertEquals(14, nodeCounts.values().stream().mapToLong(Long::longValue).sum());
         assertFalse(PartitionEstimator.estimatePartitions(pbf.toFile(), 0.48).isEmpty());
+        for (long size : List.of(Files.size(pbf), -1L)) {
+            try (DataInputStream input = new DataInputStream(Files.newInputStream(pbf))) {
+                ReplicationHeader.read(input, pbf.toFile());
+                assertEquals(nodeCounts, PartitionEstimator.sampleNodeCounts(input, size));
+            }
+        }
     }
 }

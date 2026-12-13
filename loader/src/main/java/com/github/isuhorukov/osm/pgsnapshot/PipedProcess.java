@@ -12,6 +12,7 @@ import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.stream.Collectors;
 
 public class PipedProcess implements Closeable {
     private static final Logger log = LoggerFactory.getLogger(PipedProcess.class);
@@ -29,7 +30,7 @@ public class PipedProcess implements Closeable {
     }
 
     public static PipedProcess start(List<String> command, File workingDirectory) throws IOException {
-        String commandDescription = String.join(" ", command);
+        String commandDescription = command.stream().map(PbfSource::forLog).collect(Collectors.joining(" "));
         log.info(commandDescription);
         return new PipedProcess(new ProcessBuilder(command).directory(workingDirectory).start(), commandDescription);
     }

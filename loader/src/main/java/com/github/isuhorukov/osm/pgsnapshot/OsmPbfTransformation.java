@@ -73,6 +73,11 @@ public class OsmPbfTransformation {
     }
 
     static String optionsError(CliParameters parameters) {
+        try {
+            PbfSource.remoteUri(parameters.getSourceFilePath());
+        } catch (IllegalArgumentException e) {
+            return e.getMessage();
+        }
         String updateOptionsError = updateOptionsError(parameters);
         if (updateOptionsError != null) {
             return updateOptionsError;
