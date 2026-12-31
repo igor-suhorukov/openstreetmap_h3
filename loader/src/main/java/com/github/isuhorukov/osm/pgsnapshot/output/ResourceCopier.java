@@ -75,6 +75,8 @@ public class ResourceCopier {
         File sqlDir = new File(resultDir, ResultLayout.SQL_DIR);
         File sqlFinalizeDir = new File(resultDir, ResultLayout.SQL_FINALIZE_DIR);
         write(new File(sqlDir, RELATIONS_IMPORT_SQL), relationsImportScript(updatable));
+        // COPY needs a file even when no ways cross H3 cells and the default partition is empty.
+        new File(resultDir, ResultLayout.WAYS_DIR + "/32767.tsv").createNewFile();
         write(new File(sqlDir, WAYS_32767_IMPORT_SQL), ways32767ImportScript(storage, updatable, adminColumns));
         write(new File(sqlFinalizeDir, WAYS_DEFAULT_PARTITION_SQL), waysDefaultPartitionScript(updatable));
         write(new File(sqlFinalizeDir, NODES_ANALYZE_SQL), nodesAnalyzeScript(updatable));

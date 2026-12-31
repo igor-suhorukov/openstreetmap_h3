@@ -121,6 +121,26 @@ class ResourceCopierTest {
     }
 
     @Test
+    void copyImportScripts_createsEmptyFileForWaysWithoutCrossings() throws IOException {
+        File resultDir = prepareImportDirs();
+
+        ResourceCopier.copyImportScripts(resultDir, DEFAULT);
+
+        assertEquals(0, Files.size(tempDir.resolve("ways/32767.tsv")));
+    }
+
+    @Test
+    void copyImportScripts_preservesExistingCrossRegionWays() throws IOException {
+        File resultDir = prepareImportDirs();
+        Path ways = tempDir.resolve("ways/32767.tsv");
+        Files.writeString(ways, "cross-region way\n");
+
+        ResourceCopier.copyImportScripts(resultDir, PARQUET);
+
+        assertEquals("cross-region way\n", Files.readString(ways));
+    }
+
+    @Test
     void copyImportScripts_writesLoadAndFinalizeScripts() throws IOException {
         File resultDir = prepareImportDirs();
 
