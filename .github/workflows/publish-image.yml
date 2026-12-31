@@ -1,0 +1,102 @@
+name: Publish Docker images
+
+on:
+  release:
+    types: [published]
+
+concurrency:
+  group: publish-image-release
+  queue: max
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  publish:
+    name: Build, test and publish linux/amd64
+    if: ${{ !github.event.release.prerelease }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Require a version tag
+        run: |
+          if [[ ! "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::The release tag must have the form vMAJOR.MINOR.PATCH."
+            exit 1
+          fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build the loader and database images
+        run: |
+          build_image() {
+            docker build --pull --platform linux/amd64 \
+              --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+              --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+              --label "org.opencontainers.image.version=$GITHUB_REF_NAME" \
+              --tag "$1" "$2"
+            test "$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$1")" = linux/amd64
+          }
+          build_image openstreetmap_h3:ci .
+          build_image osm-postgis:ci postgis_docker-master
+
+      - name: Test loader CLI and osmium
+        run: |
+          docker run --rm --network none openstreetmap_h3:ci --help | grep -F -- '-source_pbf'
+          docker run --rm --network none --entrypoint /usr/bin/osmium openstreetmap_h3:ci --version
+
+      - name: Test database startup and extensions
+        run: |
+          container=$(docker run -d --network none -e POSTGRES_HOST_AUTH_METHOD=trust osm-postgis:ci)
+          trap 'docker rm -fv "$container" >/dev/null' EXIT
+          docker exec "$container" test -r /docker-entrypoint-initdb.d/init_db.sh
+          docker exec "$container" parallel --version
+          for attempt in {1..60}; do
+            if docker exec "$container" pg_isready -q -h 127.0.0.1 -U postgres; then
+              break
+            fi
+            if (( attempt == 60 )); then
+              docker logs "$container"
+              exit 1
+            fi
+            sleep 1
+          done
+          docker exec -i "$container" psql -X -h 127.0.0.1 -U postgres -v ON_ERROR_STOP=1 <<'SQL'
+          CREATE EXTENSION h3;
+          CREATE EXTENSION vexec_parquet;
+          SELECT postgis_version(), h3_latlng_to_cell(point(0, 0), 3),
+                 numInstants(tgeompoint 'Point(1 1)@2019-01-01');
+          SQL
+
+      - name: Publish the tested images to GHCR
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          loader_tags=("$GITHUB_REF_NAME" "sha-$GITHUB_SHA")
+          database_tags=("$GITHUB_REF_NAME-postgis" "sha-$GITHUB_SHA-postgis")
+          latest_tag=$(gh api graphql \
+            -f owner="$GITHUB_REPOSITORY_OWNER" -f name="${GITHUB_REPOSITORY#*/}" \
+            -f query='query($owner: String!, $name: String!) {
+              repository(owner: $owner, name: $name) { latestRelease { tagName } }
+            }' --jq '.data.repository.latestRelease.tagName // ""')
+          if [[ "$GITHUB_REF_NAME" == "$latest_tag" ]]; then
+            loader_tags+=(latest)
+            database_tags+=(19-postgis latest-postgis)
+          fi
+          printf '%s\n' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          publish_image() {
+            local source=$1 tag
+            shift
+            for tag in "$@"; do
+              docker tag "$source" "$image:$tag"
+              docker push "$image:$tag"
+            done
+          }
+          publish_image openstreetmap_h3:ci "${loader_tags[@]}"
+          publish_image osm-postgis:ci "${database_tags[@]}"
