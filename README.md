@@ -7,25 +7,41 @@ More details in [blog posts](https://habr.com/en/post/717408)...
 
 ![image](https://user-images.githubusercontent.com/10332206/219882376-6cfa3de7-697e-4e22-8d83-6dd0495d79db.png)
 
-## Build and run in Docker
+## Run in Docker
 
-The project database image uses PostgreSQL 19.0 and PostGIS 3.7.0 with H3. On first startup it imports the generated files when their directory is mounted at `/input`. For a JDBC load, start the image without that mount.
+Use `v1.3.0` to convert the PBF and `v1.3.0-postgis` to import the generated files into
+PostgreSQL 19 with PostGIS 3.7, H3 and MobilityDB.
 
-``` bash
-git clone --branch refactoring https://github.com/igor-suhorukov/openstreetmap_h3.git
-cd openstreetmap_h3 && docker build -t openstreetmap_h3 .
-docker build -t postgres19_postgis:19-3.7 postgis_docker-master
+```bash
+docker pull ghcr.io/igor-suhorukov/openstreetmap_h3:v1.3.0
+docker pull ghcr.io/igor-suhorukov/openstreetmap_h3:v1.3.0-postgis
 
 wget https://download.geofabrik.de/europe/cyprus-latest.osm.pbf
-docker run -it --rm -w $(pwd) -v $(pwd):/$(pwd) openstreetmap_h3:latest -source_pbf $(pwd)/cyprus-latest.osm.pbf -result_in_tsv true
-docker run --name postgis19-cyprus --memory=12g --memory-swap=12g --memory-swappiness 0 --shm-size=1g -v $(pwd)/database:/var/lib/postgresql -v $(pwd)/cyprus-latest_loc_ways:/input -e POSTGRES_PASSWORD=osmworld -d -p 5432:5432 postgres19_postgis:19-3.7 -c checkpoint_timeout='15 min' -c checkpoint_completion_target=0.9 -c shared_buffers='4096 MB' -c wal_buffers=-1 -c bgwriter_delay=200ms -c bgwriter_lru_maxpages=100 -c bgwriter_lru_multiplier=2.0 -c bgwriter_flush_after=0 -c max_wal_size='32768 MB' -c min_wal_size='16384 MB'
+docker run --rm -v "$PWD:/work" -w /work \
+  ghcr.io/igor-suhorukov/openstreetmap_h3:v1.3.0 \
+  -source_pbf /work/cyprus-latest.osm.pbf -result_in_tsv true
+```
+
+On first startup with an empty data directory, the database imports the files mounted at
+`/input` into `osmworld`. For a JDBC load, start the database without this mount.
+
+```bash
+docker run --name postgis19-cyprus --memory=12g --memory-swap=12g --memory-swappiness 0 --shm-size=1g \
+  -v "$PWD/database:/var/lib/postgresql" -v "$PWD/cyprus-latest_loc_ways:/input:ro" \
+  -e POSTGRES_PASSWORD=osmworld -d -p 5432:5432 \
+  ghcr.io/igor-suhorukov/openstreetmap_h3:v1.3.0-postgis \
+  -c checkpoint_timeout='15 min' -c checkpoint_completion_target=0.9 -c shared_buffers='4096 MB' \
+  -c wal_buffers=-1 -c bgwriter_delay=200ms -c bgwriter_lru_maxpages=100 -c bgwriter_lru_multiplier=2.0 \
+  -c bgwriter_flush_after=0 -c max_wal_size='32768 MB' -c min_wal_size='16384 MB'
 ```
 
 ## Build and run in JVM:
 Maven modules: `extension-api` (extension points), `loader` (the loader jar
 `loader/target/osm-to-pgsnapshot-schema-ng-1.0-SNAPSHOT.jar`) and `poi-organicmaps` (an extension jar, see [Extensions](#extensions)).
 ``` bash
-~/dev/projects/oss_contrib/openstreetmap_h3$ mvn install
+git clone --branch v1.3.0 https://github.com/igor-suhorukov/openstreetmap_h3.git
+cd openstreetmap_h3
+mvn install
 [INFO] Scanning for projects...
 [INFO] 
 [INFO] -------< com.github.igor-suhorukov:osm-to-pgsnapshot-schema-ng >--------
@@ -83,17 +99,24 @@ java -jar loader/target/osm-to-pgsnapshot-schema-ng-1.0-SNAPSHOT.jar \
 
 For Arrow or Parquet export on Java 21, add `--add-opens=java.base/java.nio=ALL-UNNAMED` before `-jar`.
 
-With the project image built above, run the following command in a writable directory.
+To stream with the published loader image, run this command in a writable directory.
 
 ```bash
-docker run --rm -v "$PWD:/work" -w /work openstreetmap_h3:latest \
+docker run --rm -v "$PWD:/work" -w /work ghcr.io/igor-suhorukov/openstreetmap_h3:v1.3.0 \
   -source_pbf 'https://download.geofabrik.de/europe/cyprus-latest.osm.pbf'
 ```
 
 Both examples write `cyprus-latest_loc_ways/` in the working directory. Output names and import metadata use
 the original URL's filename without query parameters. Local file input still writes results next to the PBF.
-When the JAR runs osmium in Docker (the default), remote reads use the locally built `openstreetmap_h3:latest`
-image for curl and HTTPS certificates. The URL must be reachable from both the JVM and the container.
+
+When the JAR runs osmium in Docker (the default), it looks for `openstreetmap_h3:latest` to read remote
+files with curl and HTTPS certificates. The URL must be reachable from both the JVM and the container.
+Tag the published loader image locally before running the JAR.
+
+```bash
+docker pull ghcr.io/igor-suhorukov/openstreetmap_h3:v1.3.0
+docker tag ghcr.io/igor-suhorukov/openstreetmap_h3:v1.3.0 openstreetmap_h3:latest
+```
 
 The loader never saves a full copy of the remote PBF. It reads the header and resolves redirects, then osmium
 reopens the URL for each pass. A default TSV load normally makes **four full reads**, two for way locations and
@@ -623,11 +646,11 @@ cat /home/acc/dev/map/thailand/thailand-latest_loc_ways/multipolygon/source.tsv 
 ```
 
 ## Run PostGIS and import data:
-The image from `postgis_docker-master` imports the data in four steps: `static/database_init.sql`, then all `sql/*.sql`
+The PostGIS image imports the data in four steps: `static/database_init.sql`, then all `sql/*.sql`
 scripts in parallel (nodes and ways partitions balanced by size, relations, ways crossing H3 cells, multipolygon parts),
 then all `sql_finalize/*.sql` scripts in parallel (multipolygons, the default ways partition, statistics) and finally
 `static/database_after_init.sql`. By default, heap partitions are loaded with `COPY ... FREEZE`, so a fresh database needs no vacuum to
-freeze or mark pages all-visible. Rebuild the image after updating the loader. For a one-time import
+freeze or mark pages all-visible. Use matching release tags for the loader and database images. For a one-time import
 `-c wal_level=minimal -c max_wal_senders=0` lets `COPY` skip WAL for the tables created in the same transaction.
 
 Every load (here and with `-pg_jdbc_url`) creates the unique indexes `idx_nodes_id (id, h3_3)`,
@@ -640,10 +663,24 @@ The loader computes `h3_3` and `h3_3_multi_regions` of multipolygons in Java in 
 boundaries the polygon intersects. Cell edges are densified along great circles every 5 km, as in `h3_3_bounds_complex`
 (the algorithm of PostGIS `ST_Segmentize(geography, 5000)`), while the edges of the polygon stay straight in degrees. One
 cell gives its id, several cells give 32767 and their sorted list in `h3_3_multi_regions`.
-```
-docker run --name postgis14-thailand --memory=12g --memory-swap=12g --memory-swappiness 0 --shm-size=1g -v /home/acc/dev/map/database/thailand:/var/lib/postgresql/data -v /home/acc/dev/map/thailand/thailand-latest_loc_ways:/input -e POSTGRES_PASSWORD=osmworld -e LD_LIBRARY_PATH=/usr/lib/jvm/java-11-openjdk-amd64/lib/server/ -d -p 5432:5432 -p 5005:5005 5d411c3be57f -c checkpoint_timeout='15 min' -c checkpoint_completion_target=0.9 -c shared_buffers='4096 MB' -c wal_buffers=-1 -c bgwriter_delay=200ms -c bgwriter_lru_maxpages=100 -c bgwriter_lru_multiplier=2.0 -c bgwriter_flush_after=0 -c max_wal_size='32768 MB' -c min_wal_size='16384 MB'
 
-docker logs postgis14-thailand | tail -n 40
+Run this from the directory containing `thailand-latest_loc_ways/` with a fresh data directory.
+
+```bash
+docker run --name postgis19-thailand --memory=12g --memory-swap=12g --memory-swappiness 0 --shm-size=1g \
+  -v "$PWD/database/thailand:/var/lib/postgresql" -v "$PWD/thailand-latest_loc_ways:/input:ro" \
+  -e POSTGRES_PASSWORD=osmworld -d -p 5432:5432 \
+  ghcr.io/igor-suhorukov/openstreetmap_h3:v1.3.0-postgis \
+  -c checkpoint_timeout='15 min' -c checkpoint_completion_target=0.9 -c shared_buffers='4096 MB' \
+  -c wal_buffers=-1 -c bgwriter_delay=200ms -c bgwriter_lru_maxpages=100 -c bgwriter_lru_multiplier=2.0 \
+  -c bgwriter_flush_after=0 -c max_wal_size='32768 MB' -c min_wal_size='16384 MB'
+
+docker logs --tail 40 postgis19-thailand
+```
+
+Sample output from the original PostgreSQL 14 import follows.
+
+```text
 initdb: warning: enabling "trust" authentication for local connections
 You can change this by editing pg_hba.conf or using the option -A, or
 --auth-local and --auth-host, the next time you run initdb.
@@ -693,7 +730,17 @@ server stopped
 
 PostgreSQL init process complete; ready for start up.
 
-docker exec -it postgis14-thailand psql -U postgres -d osmworld
+```
+
+After the import finishes, connect to the database.
+
+```bash
+docker exec -it postgis19-thailand psql -U postgres -d osmworld
+```
+
+Sample session from the PostgreSQL 14 import.
+
+```text
 psql (14.1 (Debian 14.1-1.pgdg110+1))
 Type "help" for help.
 
@@ -854,7 +901,7 @@ explicit methods other than `heap`. For incremental updates, choose a method sup
 With `-pg_jdbc_url` the loader streams rows into PostgreSQL with `COPY ... FROM STDIN` and writes no TSV files, import
 scripts or multipolygon dumps: osmium sends the enriched blocks and the multipolygons through pipes, and gets its export
 settings from standard input. The database must exist, and the user must be able to create the `postgis`, `hstore` and
-`h3` extensions. The project image includes all three. The loader runs the same SQL resources as the `postgis_docker-master`
+`h3` extensions. The project image includes all three. The loader runs the same SQL resources as the PostGIS
 image except the part of `database_init.sql` before `\c osmworld` (`ALTER SYSTEM` settings and `CREATE DATABASE`): tune
 the server with `-c` options instead. `-pg_script_count` sets the number of COPY connections for nodes and ways
 partitions, relations and ways crossing H3 cells get one more connection each, multipolygons one more. `-arrow_format`
@@ -866,14 +913,29 @@ Partitions must exist before the first row, so their boundaries come from the no
 resolution 2. Each partition is created and loaded in one transaction of its connection, so `COPY ... FREEZE` and the
 WAL skip with `wal_level=minimal` work as in the file mode. The schema is committed before the data: a failed run rolls
 back the loaded partitions and relations but leaves the empty schema, so recreate the database before the next run.
-``` bash
-docker build -t postgres19_postgis:19-3.7 postgis_docker-master
-docker run --name postgis19-cyprus --shm-size=1g -e POSTGRES_PASSWORD=osmworld -d -p 5432:5432 postgres19_postgis:19-3.7 -c shared_buffers='4096 MB' -c max_wal_size='32768 MB' -c min_wal_size='16384 MB'
-docker exec postgis19-cyprus createdb -U postgres osmworld
-PGPASSWORD=osmworld java -jar loader/target/osm-to-pgsnapshot-schema-ng-1.0-SNAPSHOT.jar -source_pbf cyprus-latest.osm.pbf -pg_jdbc_url "jdbc:postgresql://localhost:5432/osmworld?user=postgres" -worker_threads 16 -pg_script_count 8
+
+On Linux, run both images in the directory containing `cyprus-latest.osm.pbf`. Start a fresh database
+without the `/input` mount and wait for PostgreSQL to accept TCP connections.
+
+```bash
+docker run --name postgis19-cyprus --shm-size=1g -e POSTGRES_PASSWORD=osmworld -d -p 5432:5432 \
+  ghcr.io/igor-suhorukov/openstreetmap_h3:v1.3.0-postgis \
+  -c shared_buffers='4096 MB' -c max_wal_size='32768 MB' -c min_wal_size='16384 MB'
+docker logs -f postgis19-cyprus
 ```
-The loader image needs network access to the database, e.g. `docker run --network host ... openstreetmap_h3:latest
--source_pbf ... -pg_jdbc_url ...`. Thailand (16 worker threads, 8 COPY connections) loads in about 19 s instead of
+
+After the log shows `PostgreSQL init process complete` and the server is ready, run these commands in another terminal.
+
+```bash
+docker exec postgis19-cyprus createdb -U postgres osmworld
+docker run --rm --network host -e PGPASSWORD=osmworld -v "$PWD:/work" -w /work \
+  ghcr.io/igor-suhorukov/openstreetmap_h3:v1.3.0 \
+  -source_pbf /work/cyprus-latest.osm.pbf \
+  -pg_jdbc_url 'jdbc:postgresql://localhost:5432/osmworld?user=postgres' \
+  -worker_threads 16 -pg_script_count 8
+```
+
+Thailand (16 worker threads, 8 COPY connections) loads in about 19 s instead of
 29 s for the loader and the import of the file mode, without 3.9 GB of TSV files and with the same table content.
 
 ## Update the database from a newer PBF:
